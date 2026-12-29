@@ -112,7 +112,7 @@ Layer B 只接受 WSL 原生目录：显式 `environment-wsl` 的 `cwd` 与
 `docs/superpowers/plans/2026-12-20-layer-b-convergence.zh.md`（不随 npm 包分发）。
 `file-reference-wsl` 也读取同名的 `remoteWorkspaceStore`，使远程占位工作区的
 `@` 文件引用通过根 `ctx.fs` 的远程索引取数；空配置现在指向与官方
-`client-ui-exec-host.workspaces` 相同的 `$DSH_HOME/data/client-ui-exec-host/workspaces`。
+`client-ui-exec-host.workspaces` 相同的 `$DSH_HOME/data/client-ui-exec-host/workspaces`（上游 `LocalFileReferenceService` 限额 `maxResults`、`maxEntries`、`excludedDirectories` 保持默认值）。
 `wsl-shell-env` 的同名键也会从占位 marker 推导发行版，为远程会话提供
 `DSH_WSL_DISTRO` / home / shell / ports 等环境事实。
 `wsl-preflight` 读取同名键，对远程占位会话执行与 WSL UNC 会话相同的
@@ -127,10 +127,21 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 
 | 键 | 默认 / shipped 值 | 说明 |
 |---|---|---|
+| `wslPath` | `wsl.exe` | 调用的 `wsl.exe` 可执行文件路径。 |
+| `distro` | `''` | 仅 `environment-wsl`：必填的目标 WSL 发行版名称。 |
+| `handle` | `''` | 仅 `environment-wsl`：自定义 `execHosts` handle（留空默认为 `wsl-<distro>`）。 |
+| `displayName` | `''` | 仅 `environment-wsl`：自定义界面显示名称（留空默认为发行版名称）。 |
+| `cwd` | `''` | 仅 `environment-wsl`：发行版内默认 WSL 原生工作目录（留空默认为发行版 `$HOME`）。 |
+| `workspaceRoot` | `''` | 仅 `environment-wsl`：显式指定外层 `bwrap` 可写根（留空默认取 `cwd` 或发行版 `$HOME`）。 |
 | `sandbox` | `true`（shipped） | 是否用外层 `bwrap` 包装守护进程；设为 `false` 与 `sandboxMode: danger-full-access` 等价，且禁用 `bwrap` 缺失 fail-closed。 |
 | `sandboxMode` | `workspace-write`（shipped） | 外层守护进程 `bwrap` 档位：`workspace-write`、`read-only` 或 `danger-full-access`。设为 `danger-full-access` 时关闭外层 `bwrap`（允许 `danger-full-access` 会话访问 `/dev/kvm`、`sudo` 及 `$HOME` 外路径），普通受限会话仍受上游内层 `bwrap` 约束，但仅外层生效的加固不再作用于 Layer B，且 `doctor` 报 `environment.unconfined`。 |
 | `sessionSandbox` | `auto`（shipped） | 守护进程持久 systemd user scope 策略：`auto`、`true` 或 `false`。 |
 | `daemonRuntime` | 宿主判定；shipped 为 `electron` | 守护进程运行时：`electron`（与 Desktop Electron V8 匹配）或 `node`。手工覆盖时须显式保留 `electron`。 |
+| `autoInstallSystemLibs` | `false` | 缺失 Electron 运行时系统库时是否允许通过发行版包管理器（root）自动安装；默认关闭。 |
+| `electronPath` | `''` | 预装 Linux Electron 二进制路径；留空自动下载并安装固定版本。 |
+| `electronVersion` | `''` | 引导时覆盖固定 Electron 版本号。 |
+| `electronSha256` | `''` | 覆盖 Electron 版本或镜像时校验用的预期 SHA-256 十六进制摘要。 |
+| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron 发行包下载基址。 |
 | `writableRoots` | `[]` | 外层 `bwrap` 与 `execHosts.define()` 额外授权的可写目录（与 `wsl-shell` / `wsl-fs` / `sandbox-wsl` 同步）。 |
 | `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
 | `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |
@@ -139,9 +150,13 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 | `socketIsolation` | `off` | 外层 `bwrap` 的 socket 遮蔽档位：`off`、`session-bus` 或 `strict`（仅外层开启时作用于 Layer B）。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | 外层 `bwrap` 的 WSL 互操作可见性：`visible`、`masked` 或 `disabled`（仅外层开启时作用于 Layer B）。 |
 | `networkIsolation` | `inherit` | 外层 `bwrap` 网络命名空间策略：`inherit` 或 `none`（仅外层开启时作用于 Layer B）。 |
+| `nodePath` | `node` | 显式发行版内 Node 可执行文件路径或命令名。 |
 | `bootstrapNode` | `true`（shipped） | 缺失兼容 Node 时自动安装上游固定 Node 24.22.3。 |
+| `nodeSource` | `https://nodejs.org/dist` | 启用 `bootstrapNode` 时下载 Node 压缩包的镜像基址。 |
+| `daemonPath` | `''` | 显式指定上游 `daemon.js` 路径（留空从已安装的 `@deepseek-ai/dsh-exec-host` 解析）。 |
 | `bootstrapRipgrep` | `true`（shipped） | 缺失兼容 `rg`（>= 14.0.0）时自动安装上游固定 `@vscode/ripgrep` 1.18.0。 |
 | `ripgrepPath` | `''` | 显式发行版内 `rg` 路径或命令名；留空自动探测。 |
+| `ripgrepSource` | `https://registry.npmjs.org` | 引导固定版本 `@vscode/ripgrep` 时使用的 npm 源基址。 |
 | `include` | `[]` | 仅 `environment-wsl-config`：可选的发行版白名单；为空表示纳入全部已发现发行版。 |
 | `exclude` | `["docker-desktop", "docker-desktop-data"]` | 仅 `environment-wsl-config`：跳过的发行版列表。 |
 | `pollIntervalMs` | `0` | 仅 `environment-wsl-config`：后台周期刷新间隔（毫秒）；`0` 表示仅挂载时发现一次。 |
@@ -315,6 +330,8 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | 行 | 键 | 默认值 | 说明 |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
+| `wsl-remote-workspaces` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；空值使用默认位置，服务远程工作区占位创建与会话路径解析 HTTP 端点。 |
+| | `allowedHosts` | `[]` | 可选的允许 WSL handle 白名单；为空时从实时 `execHosts` 注册表推导已启用 handle。 |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`load_workspace_dependencies` 与未桥接的 `document_*`；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 与 `ctx.worktrees` 预启动/生命周期经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git，原子切换本地占位子路径与 host cwd 并写入 `plugin:worktree/*` 记录（非 WSL 主机拒绝）。Host 会话不受影响。 |
 | `wsl-worktree-grants` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；为空时使用默认位置，同时覆盖 Layer A UNC 与 Layer B 占位 linked worktree 的共享 Git 目录自动授权。 |
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |

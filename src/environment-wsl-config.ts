@@ -362,6 +362,10 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       socketIsolation: config.socketIsolation,
       denyReads: [...config.denyReads],
       allowDevices: [...config.allowDevices],
+      writableRoots: [...config.writableRoots],
+      writableRootsByDistro: Object.fromEntries(
+        Object.entries(config.writableRootsByDistro ?? {}).map(([k, v]) => [k, [...v]]),
+      ),
     });
     const controller = createWslConfigDiscovery({
       execHosts,

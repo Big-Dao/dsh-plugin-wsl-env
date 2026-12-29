@@ -89,6 +89,23 @@ sentence in the package claims more than the probes exercise.
 stand in the user-facing docs; the rest of this list is a reading duty, not a
 script.
 
+### Pre-release persona and clean-profile check
+
+Whenever a release changes sandbox defaults, outer/inner `bwrap`, the Policy
+Card, or execution-host routing, run both lightweight checks before tagging:
+
+1. **6-persona WSL developer walkthrough** (static audit or targeted probe):
+   - **Web / Python** — package caches, file watching, HMR ports.
+   - **Rust / Go / C++** — LSP, linked worktrees, large-repo builds.
+   - **Android / Virtualization** — `/dev/kvm`, `allowDevices`, `NoNewPrivs`, Gradle cache.
+   - **AI / GPU** — `/dev/dxg`, `/dev/dri`, CUDA, model caches.
+   - **Containers / Sysadmin** — `docker.sock`/`podman.sock`, `sudo`, `/etc`, `/opt`, systemd.
+   - **Enterprise / Multi-distro / Non-`$HOME`** — VPN/DNS, Alpine musl, `/srv` or `/opt` workspaces, zero-custom-config profile.
+2. **Clean-profile cold-start smoke**: exercise the plugin once against an
+   empty `cordis.patch.yml` (without maintainer-only `writableRootsByDistro`
+   overrides): default mount → hit a documented boundary → confirm the UI or
+   documented config unlocks it → restore the default.
+
 Release evidence is split into three gates:
 
 ```text

@@ -140,7 +140,7 @@ shipped in the npm package).
 references for a remote placeholder workspace use the routed root `ctx.fs`
 index; the empty default now points at the same
 `$DSH_HOME/data/client-ui-exec-host/workspaces` as the official
-`client-ui-exec-host.workspaces`.
+`client-ui-exec-host.workspaces` (upstream `LocalFileReferenceService` limits `maxResults`, `maxEntries`, and `excludedDirectories` keep their defaults).
 `wsl-shell-env` reads the same key to derive the distro from the placeholder
 marker and contributes `DSH_WSL_DISTRO`/home/shell/ports facts.
 `wsl-preflight` reads the same key and runs the same bwrap/session-sandbox
@@ -156,10 +156,21 @@ Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `env
 
 | Key | Default / shipped | Description |
 |---|---|---|
+| `wslPath` | `wsl.exe` | Path to the `wsl.exe` executable. |
+| `distro` | `''` | `environment-wsl` only: required target WSL distro name. |
+| `handle` | `''` | `environment-wsl` only: custom `execHosts` handle (empty defaults to `wsl-<distro>`). |
+| `displayName` | `''` | `environment-wsl` only: custom UI display label (empty defaults to distro name). |
+| `cwd` | `''` | `environment-wsl` only: default WSL-native working directory inside the distro (empty defaults to distro `$HOME`). |
+| `workspaceRoot` | `''` | `environment-wsl` only: explicit outer `bwrap` writable root (empty defaults to `cwd` or distro `$HOME`). |
 | `sandbox` | `true` (shipped) | Wrap the daemon inside an outer `bwrap`; setting `false` is equivalent to `sandboxMode: danger-full-access` and disables the missing-`bwrap` fail-closed check. |
 | `sandboxMode` | `workspace-write` (shipped) | Outer daemon `bwrap` mode: `workspace-write`, `read-only`, or `danger-full-access`. Setting `danger-full-access` removes the outer `bwrap` (allowing `danger-full-access` sessions to reach `/dev/kvm`, `sudo`, and paths outside `$HOME`); confined sessions still run inside the upstream inner `bwrap`, but outer-only hardening no longer applies to Layer B and `doctor` reports `environment.unconfined`. |
 | `sessionSandbox` | `auto` (shipped) | Persistent systemd user scope stance for the daemon: `auto`, `true`, or `false`. |
 | `daemonRuntime` | Host-detected; shipped `electron` | Daemon runtime: `electron` (matches Desktop Electron V8) or `node`. Keep `electron` explicitly when overriding manually. |
+| `autoInstallSystemLibs` | `false` | Allow root package-manager installation of missing Electron runtime system libraries; off by default. |
+| `electronPath` | `''` | Preinstalled Linux Electron binary path inside the distro; empty provisions the pinned release. |
+| `electronVersion` | `''` | Override the pinned Electron version when bootstrapping. |
+| `electronSha256` | `''` | Expected SHA-256 hex digest when overriding Electron version or mirror. |
+| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron release download base URL. |
 | `writableRoots` | `[]` | Extra writable directories for the outer `bwrap` and `execHosts.define()` (synced with `wsl-shell` / `wsl-fs` / `sandbox-wsl`). |
 | `writableRootsByDistro` | `{}` | Per-distro overrides of `writableRoots` (an empty list grants nothing extra in that distro). |
 | `readonlySubpaths` | `[]` | Physical Linux subpaths inside the workspace or writable roots re-bound read-only with `--ro-bind` under `workspace-write`. |
@@ -168,9 +179,13 @@ Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `env
 | `socketIsolation` | `off` | Socket masking stance in the outer `bwrap`: `off`, `session-bus`, or `strict` (applies to Layer B only while the outer layer is active). |
 | `interopVisibility` | unset; effective default `visible` | WSL interop visibility in the outer `bwrap`: `visible`, `masked`, or `disabled` (applies to Layer B only while the outer layer is active). |
 | `networkIsolation` | `inherit` | Network namespace policy for the outer `bwrap`: `inherit` or `none` (applies to Layer B only while the outer layer is active). |
+| `nodePath` | `node` | Explicit in-distro Node executable path or command name. |
 | `bootstrapNode` | `true` (shipped) | Auto-install the upstream-pinned Node 24.22.3 when no compatible Node exists. |
+| `nodeSource` | `https://nodejs.org/dist` | Node tarball download mirror base URL when `bootstrapNode` is enabled. |
+| `daemonPath` | `''` | Explicit path to upstream `daemon.js` (empty resolves from installed `@deepseek-ai/dsh-exec-host`). |
 | `bootstrapRipgrep` | `true` (shipped) | Auto-install the upstream-pinned `@vscode/ripgrep` 1.18.0 when no compatible `rg` (>= 14.0.0) exists. |
 | `ripgrepPath` | `''` | Explicit in-distro `rg` path or command name; empty auto-probes. |
+| `ripgrepSource` | `https://registry.npmjs.org` | npm registry base URL for bootstrapping pinned `@vscode/ripgrep`. |
 | `include` | `[]` | `environment-wsl-config` only: optional distro allowlist; empty includes all discovered distros. |
 | `exclude` | `["docker-desktop", "docker-desktop-data"]` | `environment-wsl-config` only: distros skipped during discovery. |
 | `pollIntervalMs` | `0` | `environment-wsl-config` only: background refresh interval in ms; `0` discovers once on mount. |
@@ -406,6 +421,8 @@ takes no configuration.
 | Row | Key | Default | Description |
 |---|---|---|---|
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store. When non-empty, remote-placeholder sessions record turns, summaries and file diffs with the WSL-hosted `RemoteChangeRecorder`; Host sessions keep the upstream `workspace-changes` recorder. Upstream limits (`timeoutMs`, `outputMaxBytes`, `maxFiles`, `maxFileBytes`, `diffTimeoutMs`) keep their defaults. |
+| `wsl-remote-workspaces` | `remoteWorkspaceStore` | `''` | Official remote-workspace placeholder store path; empty selects the default store for the remote-workspace placeholder creation and session-resolution HTTP endpoints. |
+| | `allowedHosts` | `[]` | Optional allowlist of permitted WSL handles; empty derives enabled handles from the live `execHosts` registry. |
 | `run-code-guard` | `remoteWorkspaceStore` | `''` | Fail-closed denial of `run_code`, `load_workspace_dependencies` and unbridged `document_*` for remote-placeholder sessions; `present` and `document_render` work through the routed `ctx.fs`; on WSL execution hosts `lsp` is allowed through the preset's `lsp-wsl` isolation group while non-WSL hosts stay refused; `document_convert` / `document_recalculate` map outputs to `/mnt/<drive>/...` through the Office output bridge (validated inside `officeKit.outputDirectory`, explicit host inputs refused, daemon read probe) and fail closed when the drive is masked; `enter_worktree` / `exit_worktree` and the `ctx.worktrees` pre-start/lifecycle bridge run daemon Git inside the current remote workspace repository's `.agents/worktrees`, atomically switch the local placeholder subpath and host cwd, and record `plugin:worktree/*` events (non-WSL hosts refused). Host sessions are unchanged. |
 | `wsl-worktree-grants` | `remoteWorkspaceStore` | `''` | Remote-workspace placeholder store path; empty selects the default store, enabling linked-worktree shared Git directory auto-grants for both Layer A UNC and Layer B placeholder sessions. |
 | `wsl-workspace-migration` | `autoMigrate` | `true` (shipped) | Runs the automatic batch migration of old Layer A workspaces once at first launch; `false` disables only that automatic batch, and new workspaces still use Layer B. The row still mounts without the official bundle so status, rollback and the request queue keep working. |

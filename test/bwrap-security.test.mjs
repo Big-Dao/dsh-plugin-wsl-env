@@ -17,9 +17,9 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AGENT_PRIVATE_RUN_DIR, AGENT_READONLY_PRIVATE_RUN_DIR, bwrapArgvPrefix, prefixPrivateRunDir } from "../lib/bwrap.js";
@@ -466,4 +466,91 @@ test("kernel bwrap exposes /dev/kvm only when allowDevices requests it", { skip:
   const shown = runConfined(withKvm, probe, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
   assert.equal(shown.status, 0, shown.stderr);
   assert.equal(shown.stdout.trim(), "present", "the verified allowlisted node is visible inside the profile");
+});
+
+test("kernel bwrap confines paths outside workspaceRoot ($HOME default) to read-only unless granted via writableRoots or unconfined", { skip: SKIP }, () => {
+  // Place test dirs outside `/tmp`, `/var/tmp`, and `/dev/shm` (which bwrap
+  // shadows with private tmpfses in per-command profiles).
+  const candidateBase = [homedir(), process.cwd()].find((dir) => {
+    try {
+      accessSync(dir, constants.W_OK | constants.X_OK);
+      return !dir.startsWith("/tmp") && !dir.startsWith("/var/tmp") && !dir.startsWith("/dev/shm");
+    } catch {
+      return false;
+    }
+  });
+  assert.ok(candidateBase !== undefined, "expected a writable base directory outside /tmp, /var/tmp, and /dev/shm");
+  const root = mkdtempSync(join(candidateBase, ".dsh-bwrap-nonhome-"));
+  const fakeHome = join(root, "home");
+  const externalRepo = join(root, "opt-repo");
+  const externalOther = join(root, "srv-other");
+  mkdirSync(fakeHome, { recursive: true });
+  mkdirSync(externalRepo, { recursive: true });
+  mkdirSync(externalOther, { recursive: true });
+  try {
+    const defaultPrefix = bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: fakeHome });
+    const homeWrite = runConfined(defaultPrefix, ["sh", "-c", `echo ok > ${JSON.stringify(join(fakeHome, "ok.txt"))}`]);
+    assert.equal(homeWrite.status, 0, homeWrite.stderr);
+    assert.equal(existsSync(join(fakeHome, "ok.txt")), true);
+
+    const extDenied = runConfined(defaultPrefix, ["sh", "-c", `echo no > ${JSON.stringify(join(externalRepo, "blocked.txt"))}`]);
+    assert.notEqual(extDenied.status, 0, "writing outside workspaceRoot ($HOME default) must fail");
+    assert.match(extDenied.stderr, /Read-only file system/iu);
+    assert.equal(existsSync(join(externalRepo, "blocked.txt")), false);
+
+    const grantedPrefix = bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: fakeHome }, { writableRoots: [externalRepo] });
+    const extAllowed = runConfined(grantedPrefix, ["sh", "-c", `echo ok > ${JSON.stringify(join(externalRepo, "allowed.txt"))}`]);
+    assert.equal(extAllowed.status, 0, extAllowed.stderr);
+    assert.equal(existsSync(join(externalRepo, "allowed.txt")), true);
+
+    const otherStillDenied = runConfined(grantedPrefix, ["sh", "-c", `echo no > ${JSON.stringify(join(externalOther, "blocked.txt"))}`]);
+    assert.notEqual(otherStillDenied.status, 0, "ungranted sibling outside $HOME stays read-only");
+    assert.match(otherStillDenied.stderr, /Read-only file system/iu);
+    assert.equal(existsSync(join(externalOther, "blocked.txt")), false);
+
+    const openWrite = spawnSync("sh", ["-c", `echo ok > ${JSON.stringify(join(externalOther, "open.txt"))}`], { encoding: "utf8" });
+    assert.equal(openWrite.status, 0, openWrite.stderr);
+    assert.equal(existsSync(join(externalOther, "open.txt")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("kernel bwrap keeps supplementary group count and real O_RDWR access to group-owned devices", { skip: SKIP }, () => {
+  // Inside bwrap's user namespace, unmapped supplementary GIDs display as
+  // 65534 (nogroup) and `id -G` deduplicates them, so read `/proc/self/status`
+  // `Groups:` for the true slot count; the kernel still enforces inode access
+  // against the real supplementary group credentials.
+  const parseStatusGroups = (/** @type {string} */ statusText) => {
+    const line = /^Groups:\s*(.*)$/mu.exec(statusText)?.[1] ?? "";
+    return line.trim().split(/\s+/u).filter(Boolean);
+  };
+  const hostGroups = parseStatusGroups(readFileSync("/proc/self/status", "utf8"));
+  const confined = runConfined(bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" }), ["cat", "/proc/self/status"]);
+  assert.equal(confined.status, 0, confined.stderr);
+  assert.equal(parseStatusGroups(confined.stdout).length, hostGroups.length, "supplementary group slots are not dropped inside bwrap");
+
+  const uid = process.getuid?.();
+  const groupDevice = ["/dev/dri/card0", "/dev/dri/renderD128", "/dev/kvm"].find((dev) => {
+    try {
+      const info = statSync(dev);
+      if (!info.isCharacterDevice() || info.uid === uid) return false;
+      const fd = openSync(dev, "r+");
+      closeSync(fd);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (groupDevice !== undefined) {
+    const withDevice = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--dev-bind", groupDevice, groupDevice, "--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"];
+    const check = runConfined(withDevice, [
+      process.execPath,
+      "-e",
+      'const fs=require("node:fs"); const fd=fs.openSync(process.argv[1],"r+"); fs.closeSync(fd); console.log("ok");',
+      groupDevice,
+    ]);
+    assert.equal(check.status, 0, check.stderr || check.stdout);
+    assert.equal(check.stdout.trim(), "ok", `supplementary-group device ${groupDevice} stays O_RDWR accessible inside bwrap`);
+  }
 });

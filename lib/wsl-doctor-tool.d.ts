@@ -192,6 +192,12 @@ export interface ExecHostBlockedTools {
     host: string;
     tools: string[];
 }
+/** Layer B non-`$HOME` workspace warning when outer `bwrap` keeps the cwd read-only (#189). */
+export interface ExecHostOuterWorkspaceWarning {
+    host: string;
+    cwd: string;
+    home: string;
+}
 /**
  * Tools that declare `host: 'bound'` upstream yet cannot run on a WSL
  * execution host because their program runtime stays on the host process:
@@ -231,6 +237,27 @@ export declare function execHostToolSurface(ctx: ToolSurfaceContext, agent: unkn
  * @returns the selected host and the blocked bound tool names, or undefined.
  */
 export declare function execHostBlockedTools(ctx: ToolSurfaceContext, agent: unknown): ExecHostBlockedTools | undefined;
+/**
+ * Extract the distro user's `$HOME` directory from a `distro.identity` `ok`
+ * check (`"<shell>, <home>"` emitted by `scripts/doctor/distro-checks.mjs`).
+ *
+ * @param report - collected doctor report.
+ * @param distro - target distro name.
+ * @returns normalized POSIX `$HOME`, or undefined when absent or malformed.
+ */
+export declare function parseDistroHomeFromReport(report: DoctorReportLike, distro: string): string | undefined;
+/**
+ * Detect a confined Layer B WSL workspace that lies outside `$HOME` (and temp
+ * areas) without being covered by `environment-wsl-config`'s `writableRoots` /
+ * `writableRootsByDistro` (#189).
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session selection is read.
+ * @param report - collected doctor report carrying `distro.identity`.
+ * @param distro - target distro name.
+ * @returns warning payload, or undefined when covered or not applicable.
+ */
+export declare function execHostOuterWorkspaceWarning(ctx: ToolSurfaceContext, agent: unknown, report: DoctorReportLike, distro: string): ExecHostOuterWorkspaceWarning | undefined;
 /**
  * Resolve one WSL execution-host handle to its registered distro name (preserving
  * `displayName` casing when it matches the handle suffix case-insensitively).

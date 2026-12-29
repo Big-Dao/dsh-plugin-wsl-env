@@ -26,6 +26,7 @@
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { distroOfUnc } from "./distro-route.js";
+import { normalizeLinuxPath } from "./paths.js";
 import { t } from "./messages.js";
 import { assertDoctorDistro, doctorReport } from "./doctor-report.js";
 import { environmentSnapshot, mergeEnvironmentReport } from "./environment-watch.js";
@@ -201,6 +202,13 @@ export interface ExecHostBlockedTools {
   tools: string[];
 }
 
+/** Layer B non-`$HOME` workspace warning when outer `bwrap` keeps the cwd read-only (#189). */
+export interface ExecHostOuterWorkspaceWarning {
+  host: string;
+  cwd: string;
+  home: string;
+}
+
 /**
  * Tools that declare `host: 'bound'` upstream yet cannot run on a WSL
  * execution host because their program runtime stays on the host process:
@@ -317,6 +325,108 @@ export function execHostBlockedTools(ctx: ToolSurfaceContext, agent: unknown): E
     // Diagnostics are advisory: an unavailable service contributes no finding.
     return undefined;
   }
+}
+
+/**
+ * Extract the distro user's `$HOME` directory from a `distro.identity` `ok`
+ * check (`"<shell>, <home>"` emitted by `scripts/doctor/distro-checks.mjs`).
+ *
+ * @param report - collected doctor report.
+ * @param distro - target distro name.
+ * @returns normalized POSIX `$HOME`, or undefined when absent or malformed.
+ */
+export function parseDistroHomeFromReport(report: DoctorReportLike, distro: string): string | undefined {
+  const target = distro.toLowerCase();
+  const match = (report.checks ?? []).find((check) =>
+    check.id === "distro.identity"
+    && check.status === "ok"
+    && (check.distro === undefined || check.distro.toLowerCase() === target));
+  if (match === undefined || typeof match.detail !== "string") return undefined;
+  const sep = match.detail.lastIndexOf(", ");
+  if (sep < 0) return undefined;
+  const home = match.detail.slice(sep + 2).trim();
+  return home.startsWith("/") ? normalizeLinuxPath(home) : undefined;
+}
+
+function isAtOrUnderLinux(path: string, root: string): boolean {
+  return path === root || root === "/" || path.startsWith(`${root}/`);
+}
+
+/**
+ * Detect a confined Layer B WSL workspace that lies outside `$HOME` (and temp
+ * areas) without being covered by `environment-wsl-config`'s `writableRoots` /
+ * `writableRootsByDistro` (#189).
+ *
+ * @param ctx - the tool's context (optional live services).
+ * @param agent - the Agent whose Session selection is read.
+ * @param report - collected doctor report carrying `distro.identity`.
+ * @param distro - target distro name.
+ * @returns warning payload, or undefined when covered or not applicable.
+ */
+export function execHostOuterWorkspaceWarning(
+  ctx: ToolSurfaceContext,
+  agent: unknown,
+  report: DoctorReportLike,
+  distro: string,
+): ExecHostOuterWorkspaceWarning | undefined {
+  try {
+    const session = (agent as { session?: unknown } | undefined)?.session;
+    if (session === undefined) return undefined;
+    const selected = selectedToolHost(ctx, session);
+    if (selected === undefined || selected.cwd === undefined || !selected.cwd.startsWith("/")) return undefined;
+    if (!environmentSnapshot(ctx).confinedHandles?.includes(selected.host)) return undefined;
+    const home = parseDistroHomeFromReport(report, distro);
+    if (home === undefined) return undefined;
+    const normCwd = normalizeLinuxPath(selected.cwd);
+    const normHome = normalizeLinuxPath(home);
+    const coveredRoots = [normHome, "/tmp", "/var/tmp", "/dev/shm"];
+    const envPolicy = ctx.get?.("wslEnvironmentPolicy");
+    if (envPolicy !== undefined && envPolicy !== null && typeof envPolicy === "object") {
+      const snap = envPolicy as { writableRoots?: unknown; writableRootsByDistro?: unknown };
+      let effective: unknown[] | undefined;
+      if (snap.writableRootsByDistro !== undefined && snap.writableRootsByDistro !== null && typeof snap.writableRootsByDistro === "object") {
+        const target = distro.toLowerCase();
+        for (const [k, v] of Object.entries(snap.writableRootsByDistro as Record<string, unknown>)) {
+          if (k.toLowerCase() === target && Array.isArray(v)) {
+            effective = v;
+            break;
+          }
+        }
+      }
+      if (effective === undefined && Array.isArray(snap.writableRoots)) {
+        effective = snap.writableRoots;
+      }
+      for (const entry of effective ?? []) {
+        if (typeof entry !== "string") continue;
+        const trimmed = entry.trim();
+        if (trimmed === "~") coveredRoots.push(normHome);
+        else if (trimmed.startsWith("~/")) coveredRoots.push(normalizeLinuxPath(`${normHome}${trimmed.slice(1)}`));
+        else if (trimmed.startsWith("/")) coveredRoots.push(normalizeLinuxPath(trimmed));
+      }
+    }
+    if (coveredRoots.some((root) => isAtOrUnderLinux(normCwd, root))) return undefined;
+    return { host: selected.host, cwd: normCwd, home: normHome };
+  } catch {
+    return undefined;
+  }
+}
+
+function withOuterWorkspaceWarning(report: DoctorReportLike, warning: ExecHostOuterWorkspaceWarning, distro: string): DoctorReportLike {
+  return {
+    ...report,
+    checks: [
+      ...(report.checks ?? []),
+      {
+        id: "environment.outer-workspace",
+        status: "warn",
+        title: "Layer B outer bwrap workspace root",
+        distro,
+        detail: `execution host "${warning.host}" runs inside outer bwrap binding "${warning.home}", but session workspace "${warning.cwd}" lies outside $HOME and is not covered by environment-wsl-config writableRoots — writes there will fail with EROFS even under workspace-write or danger-full-access`,
+        remedy: `add "${warning.cwd}" to writableRoots in Settings > WSL Environment (or cordis.patch.yml), or switch Layer B daemon outer sandbox to danger-full-access`,
+      },
+    ],
+    summary: { ...(report.summary ?? {}), warn: (report.summary?.warn ?? 0) + 1 },
+  };
 }
 
 /**
@@ -853,7 +963,9 @@ export async function apply(ctx: WslDoctorToolContext): Promise<void> {
       const blocked = execHostBlockedTools(ctx, exec.agent);
       const withSurface = surface === undefined ? collected : withToolSurface(collected, surface);
       const withBlocked = blocked === undefined ? withSurface : withBlockedBoundTools(withSurface, blocked);
-      const digest = digestReport(withBlocked, distro);
+      const outerWorkspace = execHostOuterWorkspaceWarning(ctx, exec.agent, withBlocked, distro);
+      const withOuterWorkspace = outerWorkspace === undefined ? withBlocked : withOuterWorkspaceWarning(withBlocked, outerWorkspace, distro);
+      const digest = digestReport(withOuterWorkspace, distro);
       return { verdict: digest.verdict, blockers: digest.blockers.join(", "), report: renderDigest(digest) };
     }
   }));

@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
+import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, execHostOuterWorkspaceWarning, parseDistroHomeFromReport, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
 
@@ -840,6 +840,75 @@ await check("execute ignores workingDirectory.host and falls back to session.hea
     /could not resolve the session's distro/u,
     "non-WSL session without explicit distro still refuses",
   );
+});
+
+await check("parseDistroHomeFromReport and execHostOuterWorkspaceWarning flag confined Layer B workspaces outside $HOME (#189)", async () => {
+  const reportWithHome = {
+    ...READY,
+    checks: [
+      ...READY.checks,
+      { id: "distro.identity", status: "ok", distro: "ubuntu", detail: "/bin/bash, /home/andy" },
+      { id: "distro.identity", status: "ok", distro: "debian", detail: "/bin/sh, /root" },
+    ],
+  };
+  assert.equal(parseDistroHomeFromReport(reportWithHome, "Ubuntu"), "/home/andy");
+  assert.equal(parseDistroHomeFromReport(reportWithHome, "debian"), "/root");
+  assert.equal(parseDistroHomeFromReport({ checks: [{ id: "distro.identity", status: "fail", distro: "ubuntu", detail: "shell=/bin/bash, home=(none)" }] }, "ubuntu"), undefined);
+  assert.equal(parseDistroHomeFromReport(READY, "ubuntu"), undefined);
+
+  const registry = { list: () => [{ handle: "wsl-ubuntu", displayName: "Ubuntu" }] };
+  const unmark = markConfinedWslEnvironment(registry, "wsl-ubuntu");
+  /**
+   * Build a minimal ctx for the outer-workspace check.
+   * @param {string} cwd - execution-host cwd.
+   * @param {Record<string, unknown> | undefined} envPolicy - snapshot.
+   */
+  const makeCtx = (cwd, envPolicy) => ({
+    get: (/** @type {string} */ name) => {
+      if (name === "execHosts") return registry;
+      if (name === "execHostPolicy") return { currentHost: () => ({ kind: "exec-host", id: "wsl-ubuntu", cwd }) };
+      if (name === "wslEnvironmentPolicy") return envPolicy;
+      return undefined;
+    },
+  });
+  const agent = { session: {} };
+  try {
+    assert.deepEqual(
+      execHostOuterWorkspaceWarning(makeCtx("/opt/repo", { writableRoots: [] }), agent, reportWithHome, "ubuntu"),
+      { host: "wsl-ubuntu", cwd: "/opt/repo", home: "/home/andy" },
+    );
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/home/andy/proj", {}), agent, reportWithHome, "ubuntu"), undefined);
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/tmp/scratch", {}), agent, reportWithHome, "ubuntu"), undefined);
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/opt/repo", { writableRoots: ["/opt"] }), agent, reportWithHome, "ubuntu"), undefined);
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/opt/repo", { writableRootsByDistro: { Ubuntu: ["/opt/repo"] } }), agent, reportWithHome, "ubuntu"), undefined);
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/home/andy/work", { writableRoots: ["~/work"] }), agent, reportWithHome, "ubuntu"), undefined);
+    assert.deepEqual(
+      execHostOuterWorkspaceWarning(makeCtx("/opt/repo", { writableRoots: ["/opt"], writableRootsByDistro: { ubuntu: [] } }), agent, reportWithHome, "ubuntu"),
+      { host: "wsl-ubuntu", cwd: "/opt/repo", home: "/home/andy" },
+      "empty per-distro override shadows global writableRoots",
+    );
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/opt/repo", {}), agent, READY, "ubuntu"), undefined);
+
+    /** @type {unknown[]} */
+    const registered = [];
+    await apply(/** @type {any} */ ({
+      ...makeCtx("/opt/repo", { writableRoots: [] }),
+      tools: { register: (/** @type {unknown} */ tool) => registered.push(tool) },
+      workingDirectory: { ensure: async () => DISTRO_UNC },
+      doctor: async () => reportWithHome,
+    }));
+    const tool = /** @type {{ execute: (args: { distro?: string }, exec: { agent?: unknown }) => Promise<{ report: string }> }} */ (registered[0]);
+    const out = await tool.execute({ distro: "ubuntu" }, { agent });
+    assert.match(out.report, /\[WARN\] environment\.outer-workspace/u);
+    assert.match(out.report, /\/opt\/repo/u);
+    assert.match(out.report, /writableRoots/u);
+    assert.match(out.report, /danger-full-access/u);
+
+    unmark();
+    assert.equal(execHostOuterWorkspaceWarning(makeCtx("/opt/repo", { writableRoots: [] }), agent, reportWithHome, "ubuntu"), undefined);
+  } finally {
+    unmark();
+  }
 });
 
 summary("wsl-doctor-tool");

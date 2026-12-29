@@ -48,6 +48,10 @@
  *   "完全隔离", "air-gapped", …) in a user-facing doc must sit in a sentence
  *   that negates or qualifies it. The sandbox reports `enforcement: partial`;
  *   a sentence that forgets the "not" is a security claim nobody probed.
+ *   - R11 schema-to-doc coverage — every top-level Schemastery `Config` key
+ *   exported by a shipped `./lib/*.js` module must be mentioned in both
+ *   `CONFIGURATION.zh.md` and `CONFIGURATION.md`, and every key of the major
+ *   provider rows must have a table-key cell in both files.
  *
  *   node scripts/check-doc-consistency.mjs
  *
@@ -55,7 +59,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import semver from "semver";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -97,6 +101,8 @@ const SUMMARY_ZH = new Set(["docs/RELEASING.zh.md"]);
  */
 const CONFIG_VALUE_SETS = {
   sessionSandbox: ["true", "false", "auto"],
+  sandboxMode: ["workspace-write", "read-only", "danger-full-access"],
+  daemonRuntime: ["node", "electron"],
   agentBackend: ["auto", "native", "shell"],
   interopVisibility: ["visible", "masked", "disabled"],
   socketIsolation: ["off", "session-bus", "strict"],
@@ -152,6 +158,8 @@ for (const name of SCOPE_FILES) {
     const [key, value] = [match[1], match[2]];
     // `sandbox:policy` is the runtime-context entry name, not a config value.
     if (key === "sandbox" && value === "policy") continue;
+    // `sandboxMode: undefined` documents the unset/unconfined return shape.
+    if (key === "sandboxMode" && value === "undefined") continue;
     if (!CONFIG_VALUE_SETS[key].includes(value)) {
       report("R1", `${name}: \`${key}: ${value}\` is not a value CONFIGURATION.zh.md defines`);
     }
@@ -437,7 +445,7 @@ if ([...enKeys].sort().join(",") !== [...zhKeys].sort().join(",")) {
 // that mentions a config key on one language side without updating the matching
 // section on the other side drifts silently even when table rows stay aligned.
 {
-  const trackedKeys = [...Object.keys(CONFIG_VALUE_SETS), "writableRoots", "denyReads"];
+  const trackedKeys = [...Object.keys(CONFIG_VALUE_SETS), "writableRoots", "denyReads", "allowDevices"];
   const keyMentionRe = new RegExp(`\`(${trackedKeys.join("|")})\``, "gu");
   /** @param {string} file */
   const sectionKeySets = (file) =>
@@ -494,9 +502,81 @@ if ([...enKeys].sort().join(",") !== [...zhKeys].sort().join(",")) {
   }
 }
 
+// R11 — every top-level Schemastery Config key exported by shipped `./lib/*.js`
+// subpaths is documented in both CONFIGURATION.zh.md and CONFIGURATION.md.
+let schemaKeyCount = 0;
+{
+  const MAJOR_SCHEMA_TABLE_EXPORTS = new Set([
+    "./environment-wsl",
+    "./environment-wsl-config",
+    "./shell",
+    "./fs",
+    "./fs-routing",
+    "./sandbox-provider",
+    "./subprocess",
+  ]);
+  const pkg = JSON.parse(read(join(ROOT, "package.json")));
+  const extractSchemaKeys = (schema, out = new Set()) => {
+    // Schemastery schemas are callable functions carrying dict/list/inner metadata.
+    if (!schema || (typeof schema !== "object" && typeof schema !== "function")) return out;
+    if (schema.dict && typeof schema.dict === "object") {
+      for (const k of Object.keys(schema.dict)) out.add(k);
+    }
+    if (Array.isArray(schema.list)) {
+      for (const sub of schema.list) extractSchemaKeys(sub, out);
+    }
+    if (schema.inner) extractSchemaKeys(schema.inner, out);
+    return out;
+  };
+  const docStats = ["docs/CONFIGURATION.zh.md", "docs/CONFIGURATION.md"].map((name) => {
+    const text = stripFences(read(join(ROOT, name)));
+    const mentions = new Set([...text.matchAll(/`([a-zA-Z][a-zA-Z0-9_-]*)`/g)].map((m) => m[1]));
+    const tableKeyCells = new Set();
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("|")) continue;
+      const cells = line.split("|");
+      for (const cell of [cells[1], cells[2]]) {
+        for (const m of (cell ?? "").matchAll(/`([a-zA-Z][a-zA-Z0-9_-]*)`/g)) {
+          tableKeyCells.add(m[1]);
+        }
+      }
+    }
+    return { name, mentions, tableKeyCells };
+  });
+  for (const [subpath, target] of Object.entries(pkg.exports ?? {})) {
+    const def = typeof target === "string" ? target : target?.default;
+    if (typeof def !== "string" || !def.startsWith("./lib/") || !def.endsWith(".js")) continue;
+    const mod = await import(pathToFileURL(join(ROOT, def)).href);
+    const schemas = [];
+    if (mod.Config) schemas.push(mod.Config);
+    if (mod.default?.Config && mod.default.Config !== mod.Config) schemas.push(mod.default.Config);
+    for (const [k, v] of Object.entries(mod)) {
+      if (k !== "default" && k !== "Config" && v?.Config && !schemas.includes(v.Config)) {
+        schemas.push(v.Config);
+      }
+    }
+    if (schemas.length === 0) continue;
+    const keys = new Set();
+    for (const schema of schemas) extractSchemaKeys(schema, keys);
+    schemaKeyCount += keys.size;
+    for (const key of keys) {
+      for (const doc of docStats) {
+        if (!doc.mentions.has(key)) {
+          report("R11", `${doc.name}: ${subpath} Config key \`${key}\` is not mentioned anywhere`);
+        } else if (MAJOR_SCHEMA_TABLE_EXPORTS.has(subpath) && !doc.tableKeyCells.has(key)) {
+          report("R11", `${doc.name}: ${subpath} Config key \`${key}\` has no table-key cell`);
+        }
+      }
+    }
+  }
+  if (schemaKeyCount === 0) {
+    report("R11", "no Schemastery Config keys were extracted from package exports");
+  }
+}
+
 for (const line of drifts) console.log(`DRIFT  ${line}`);
 console.log(
   `doc consistency: ${SCOPE_FILES.length} files, ${PAIRS.length} pairs, ` +
-    `${drifts.length} drift(s)`,
+    `${schemaKeyCount} schema keys, ${drifts.length} drift(s)`,
 );
 process.exit(drifts.length === 0 ? 0 : 1);

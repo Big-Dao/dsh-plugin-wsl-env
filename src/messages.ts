@@ -583,12 +583,13 @@ function readMessagesLocale(settings: SettingsFormsView): void {
     const row = settings.describe().find((entry) => entry.ns === "locale");
     // The active `locale` entry is described even before the user picks a
     // language in Settings: the row exists with no `preference` field. Treat
-    // that like the missing-row provisional case so the OS ICU fallback
-    // applies instead of forcing English. An explicit Settings choice still
-    // wins over the fallback.
+    // that — or a blank/non-string preference — like the missing-row
+    // provisional case so the OS ICU fallback applies instead of forcing
+    // English. An explicit Settings choice still wins over the fallback.
     const preference = (row?.value as { preference?: unknown } | undefined)?.preference;
+    const selected = typeof preference === "string" ? preference.trim() : "";
     configureMessagesLocale(
-      typeof preference === "string" ? resolveMessagesLocale(preference) : hostFallbackLocale(),
+      selected.length > 0 ? resolveMessagesLocale(selected) : hostFallbackLocale(),
     );
     localeResolved = true;
   } catch {

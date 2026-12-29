@@ -263,6 +263,7 @@ test("release: post-release smoke holds no write token and delegates failure rep
   }
   assert.match(String(report.if), /github\.event_name == 'push'/u);
   assert.match(String(report.if), /failure\(\)/u);
+  assert.match(String(report.if), /needs\.post-release-package-smoke\.result == 'failure'/u, "pre-publish failures must not open a post-release smoke issue");
   assert.deepEqual(report.needs, ["post-release-package-smoke"]);
   assert.deepEqual(report.permissions, { contents: "write", issues: "write" });
   assert.equal(jobCheckouts(report).length, 0, "the report job does not even check out the repository");

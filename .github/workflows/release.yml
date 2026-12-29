@@ -538,7 +538,7 @@ jobs:
   # the `contents: write` / `issues: write` grant the smoke job does not have.
   post-release-package-smoke-report:
     name: post-release-package-smoke failure report
-    if: github.event_name == 'push' && failure()
+    if: failure() && github.event_name == 'push' && needs.post-release-package-smoke.result == 'failure'
     needs:
       - post-release-package-smoke
     runs-on: ubuntu-latest

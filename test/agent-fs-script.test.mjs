@@ -396,6 +396,10 @@ checks.push(["FS workers run the verified startup snapshot after the source scri
   const agent = new Harness({}, copy);
   try {
     await agent.hello();
+    // dash reads top-level scripts in 8 KiB chunks; one PING round-trip proves
+    // the dispatch loop after HELLO is parsed to EOF before overwriting copy.
+    agent.child.stdin.write("PING\n");
+    assert.equal((await agent.nextLine()).trim(), "PONG");
     writeFileSync(copy, "printf 'tampered source ran\\n' >&2\nexit 99\n");
     const result = await agent.call("stat", [agent.dir]);
     assert.equal(result.exitCode, 0, "the worker kept running the verified snapshot");

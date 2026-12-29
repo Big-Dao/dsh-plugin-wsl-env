@@ -207,6 +207,23 @@ are gone; no file tool crosses the 9p share. The substrate's facts:
   inside one PID namespace only. Escalated writes
   (`danger-full-access`) ride the plain resident. A kernel refusal carries
   `FS_SANDBOX_DENIED`, the same dialect as the command path.
+- **Confined write entry per start**: inside the same `bwrap` `argvPrefix` and
+  mount table, `confinedAgent` (`src/agent-confined.ts`) selects its entry on
+  every start from `agentBackend` — `shell` runs `sh wsl-agent.sh`
+  (`signalable: true`, serial requests, `USR1` cancel); `native` direct-execs
+  the digest-verified static-musl binary (`expectedDigest` is the binary's
+  sha256, `signalable: false` so cancel rides `KILL` frames, concurrent frame
+  loop); `auto` prefers native and falls back to shell when native preparation
+  fails, while the native entry is suspect/demoted on that confined profile
+  (per-instance `native-verdict` accounting: shell succeeding after a native
+  failure demotes for five minutes), or when the cached native path is hidden
+  by `maskWindowsDrive` (`/mnt`) or `denyReads` masks. Strict `native` refuses
+  explicitly in each of those cases instead of falling back to shell. Under
+  `workspace-write` both entries re-verify the physical non-symlink workspace
+  root before every start (the native checklist drops `base64`/`sha256sum`);
+  with `maskWindowsDrive: true` the shell package directory is ro-bound into
+  the private run dir's `entry` subdir before `/mnt` is hidden, so the shell
+  fallback still starts when the package lives on a Windows drive.
 - **New files** publish 0600 — the host backend's own POSIX publication
   semantics, as on a Linux host.
 - **Agent outage** fails closed: `FS_IO_ERROR` naming the substrate and the

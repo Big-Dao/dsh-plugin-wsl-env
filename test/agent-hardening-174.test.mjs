@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_NAME, PROTOCOL_VERSION, encodeExecFrame, encodeFsbFrame, encodeFsFrame, parseAgentLine } from "../lib/agent-protocol.js";
 import { freshNativeVerdict, NATIVE_DEMOTION_MS, nativeEntryAllowed, recordStart } from "../lib/native-verdict.js";
 import { confinedAgent, resetConfinedAgents, spawnChecklistScript } from "../lib/agent-confined.js";
+import { configureAgentBackend } from "../lib/native-agent.js";
 import { closeResident } from "./resident-close.mjs";
 import { swallowStdinErrors } from "./child-lifecycle.mjs";
 
@@ -213,6 +214,7 @@ test("confined checklist refuses symlinks before mkdir and re-verifies each star
       writeFileSync(fakeWsl, `#!/bin/sh\nprintf 'CALL\\n' >> '${log}'\nexit 0\n`, { mode: 0o755 });
       chmodSync(fakeWsl, 0o755);
       resetConfinedAgents();
+      configureAgentBackend("shell");
       try {
         const agent = confinedAgent({
           distro: "ubuntu",
@@ -225,6 +227,7 @@ test("confined checklist refuses symlinks before mkdir and re-verifies each star
         const lines = readFileSync(log, "utf8").trim().split("\n").filter((line) => line.length > 0);
         assert.equal(lines.length, 2, "each start re-verifies the workspace instead of reusing the first success");
       } finally {
+        configureAgentBackend("auto");
         resetConfinedAgents();
       }
     });

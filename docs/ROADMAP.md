@@ -80,11 +80,14 @@ real aarch64 hardware is not planned.
 - **Event stream.** No current consumer: the `fs.watch` contract is coarse and
   the inotify watcher satisfies it; terminal activity and ports poll.
 - **Shell retirement.** Not planned. The shell agent remains the fallback
-  (`agentBackend: shell`, and after a native HELLO/prepare failure) and the
-  protocol/script stays supported. It is also the only backend behind the
-  confined write resident (`src/agent-confined.ts` starts the script under
-  bwrap, never the native binary), so the question does not open before a
-  confined native resident exists; the three backends are mapped in
+  (`agentBackend: shell`, and in `auto` after a native prepare/start failure
+  or when the native cache path is masked by `denyReads`/`/mnt`) and the
+  protocol/script stays supported. The former precondition for even discussing
+  retirement — a confined native resident — now exists: `src/agent-confined.ts`
+  runs the native binary inside the confined `bwrap` profile under `auto`/`native`
+  (verified by real-bwrap tests and the differential suites). Retirement still
+  stays deferred while `agentBackend: shell` and the `auto` shell fallback
+  need the script; the three backends are mapped in
   [BACKEND-PARITY.md](BACKEND-PARITY.md).
 
 ## Not planned

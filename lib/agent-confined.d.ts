@@ -1,36 +1,3 @@
-/**
- * Confined residents: one long-lived agent per (distro, policy) pair, running
- * its WHOLE lifetime inside the bwrap profile that policy asks for — so every
- * filesystem op it performs is enforced by the kernel's mount table, not just
- * by the host-side check that chose it.
- *
- * This is stage two of the substrate's enforcement story. Stage one routed
- * every op through the plain agent with the policy check deciding what may
- * pass; stage two routes *mutations* to a confined resident whose view of the
- * filesystem already matches the granted rights, so a bug in the check cannot
- * become a write outside the workspace — the kernel refuses it.
- *
- * Keying is the whole design: the profile is fixed for an agent's lifetime,
- * so a change in the policy (the Permissions selector, a session move) simply
- * addresses a different key, and the previous resident retires through its own
- * idle timer. Escalated writes (`danger-full-access`) keep addressing the
- * plain agent, which is what an approved escalation means.
- *
- * The argv it hands the transport is a whole command — program, profile, `--` —
- * assembled by the peer-free `lib/bwrap.js`, which both confinement sites share.
- * That import is why this module needs no DSH peer either: a bare checkout can
- * construct the factory and assert the command it produces, which is what
- * `test/agent.test.mjs` does. It used to import the sandbox's own profile
- * builder and assemble the prefix itself, missing the program; the probe inlined
- * a third copy, so nothing compared production's command with a working one and
- * every confined mutation failed the resident's handshake.
- *
- * This is a TypeScript source built to `lib/agent-confined.js`; edit THIS file
- * and run `pnpm run build` — the artifact under `lib/` is generated, and
- * `pnpm test` fails when it drifts.
- *
- * @module dsh-plugin-wsl-env/agent-confined
- */
 import { type BwrapDenyMasks } from "./bwrap.js";
 import { WslAgent } from "./agent.js";
 /**
@@ -44,19 +11,19 @@ import { WslAgent } from "./agent.js";
  *   (WSL-305).
  * - `workspace-symlink`: the root must be its own physical directory; a
  *   symlinked root would bind its target read-write, widening the grant.
- * - `interpreter`: the resident runs as `sh <script>`; a distro without `sh`
- *   is not a distro this plugin can serve.
- * - `base64` and `sha256sum`: the agent script's frames and its HELLO digest
- *   read through them; coreutils provides both on the glibc families and
- *   busybox applets on Alpine (verified in the container matrix).
+ * - `interpreter`, `base64` and `sha256sum` (shell entry only): the shell
+ *   agent's frames and its HELLO digest read through them. The static-musl
+ *   native binary embeds its codecs and hashes `/proc/self/exe` itself, so
+ *   `native: true` checks only the workspace root steps.
  *
  * The root rides as `$1`, so the body carries no interpolated path — the
  * same body is safe for any (distro, root) pair.
  *
  * @param root - the Linux-spelled workspace root.
+ * @param native - true when the checklist verifies a native entry's launch.
  * @returns the `sh -c` body.
  */
-export declare function spawnChecklistScript(root: string): string;
+export declare function spawnChecklistScript(root: string, native?: boolean): string;
 /**
  * Run the spawn checklist in the distro: one `wsl.exe --exec sh -c` round
  * trip, the workspace root as `$1`. Resolves when every step passes;
@@ -64,15 +31,31 @@ export declare function spawnChecklistScript(root: string): string;
  * would exit during its handshake with a bare code 1 and no hint (WSL-305),
  * and a name beats a code.
  *
- * @param options - the transport, distro, root, and an injectable run.
+ * @param options - the transport, distro, root, native flag and injectable run.
  * @returns resolves when the checklist passes.
  */
-export declare function runSpawnChecklist({ wslPath, distro, root, runFn }: {
+export declare function runSpawnChecklist({ wslPath, distro, root, native, runFn }: {
     wslPath: string;
     distro: string;
     root: string;
+    native?: boolean;
     runFn?: (argv: string[]) => Promise<unknown>;
 }): Promise<void>;
+/**
+ * Why this bwrap profile would hide or replace the cached native binary,
+ * or undefined when the binary stays reachable inside the profile. The cache
+ * lives under `$HOME/.local/lib/dsh-wsl/agent/<sha>/`, which ordinary profiles
+ * leave visible; a custom `maskWindowsDrive` with `/mnt` home or an operator's
+ * `denyReads` mask over `$HOME` / `~/.local` would hide it from the resident.
+ *
+ * @param path - the native binary's Linux path.
+ * @param profile - the profile's interop and deny mask settings.
+ * @returns a human-readable reason when hidden, else undefined.
+ */
+export declare function nativeBinaryHiddenReason(path: string, profile: {
+    maskWindowsDrive?: boolean;
+    denyMasks?: BwrapDenyMasks;
+}): string | undefined;
 /** One confinement request. */
 interface ConfinedAgentRequest {
     /** The distro to run in. */

@@ -35,8 +35,13 @@ WSL-routed operations never use the 9p share.
   read's non-blocking open); a minimal BusyBox image (Alpine without
   `findutils`) fails its FSB stat/list with `find: unrecognized: -printf`, and
   a BusyBox `dd` fails the hinted read with `invalid input flag`. The packaged
-  native agent, which `auto` prefers, does not need those tools — install
-  `findutils` only when pinning `agentBackend: shell`.
+  native agent, which `auto` prefers, does not need those tools (a confined
+  native resident's spawn checklist checks only the physical workspace root
+  and does not require `base64`/`sha256sum`, though the one-time cache staging
+  script outside bwrap still runs `sh` and `sha256sum`). Besides an explicit
+  `agentBackend: shell`, `auto` also needs this GNU tool floor whenever it falls
+  back to the shell entry after a native prepare/start failure or a `denyReads`
+  / `/mnt` mask over the native cache path.
 
 - **A Linux filename containing a backslash cannot be addressed** — the backslash is
   the UNC separator, so `a\b.ts` round-trips to `a/b.ts`. Rename away from backslash
@@ -51,7 +56,11 @@ WSL-routed operations never use the 9p share.
 - **Confined writes run on their own bwrap-confined resident** — kernel-enforced,
   refusing outside the workspace with `FS_SANDBOX_DENIED`. Costs: `bubblewrap`
   required; a policy change pays one agent startup; a write granted to `/tmp`
-  or `/dev/shm` lands in the distro's real temp area.
+  or `/dev/shm` lands in the distro's real temp area. Under the default
+  `agentBackend: auto`, the confined write resident runs the static-musl native
+  binary inside `bwrap` (`native` refuses explicitly when native cannot be
+  prepared or is masked by the profile; `shell` forces the script); both entries
+  share the exact same `bwrap` mount table.
 - **`glob`/`grep` run the distro's rg**; a distro without rg fails the search
   with exit 127, naming the program and the install remedy below — no silent
   fallback, and not an opaque provider error; a missing working directory
@@ -101,13 +110,16 @@ WSL-routed operations never use the 9p share.
   still down, the resident stays out until the app restarts.
 - **The native agent is demoted only on evidence, and tried again** — the shared
   reader keeps one resident per `(transport, distro)` and the session runtime one
-  per session runtime; each recovers through its own rebuild and revival budget
-  rather than being replaced. Commands and reads move to the shell entry only
-  when the native entry fails a start and the shell entry then starts on the
-  same transport and distro, and native is tried again after five minutes. A
-  distro that is down fails both entries alike, which is not held against the
-  native one; a failed preparation (copy, digest, execute check) is not
-  remembered as a verdict either — the next start prepares again.
+  per session runtime, and per-policy confined write residents keep one native
+  verdict per profile/mount-table instance; each recovers through its own rebuild
+  and revival budget rather than being replaced. Commands and reads move to the
+  shell entry only when the native entry fails a start and the shell entry then
+  starts on the same transport and distro, and native is tried again after five
+  minutes. A distro that is down fails both entries alike, which is not held
+  against the native one; a failed preparation (copy, digest, execute check) is
+  not remembered as a verdict either — the next start prepares again. Under strict
+  `agentBackend: native`, a confined write resident refuses the shell fallback
+  while its native entry is suspect or demoted until a native start succeeds.
 
 ## The GUI workspace-files service
 
@@ -460,6 +472,17 @@ absolute path to pin one.
   the signal can land on the next command. The sequence guard rules out the
   vast majority of mis-sends, but the delivery latency cannot be removed
   host-side; the KILL frame is the fallback that does not depend on signals.
+- **Raw wire cancel exit codes differ between residents (normalized at the host
+  execution handle)**: when reading raw `RES` frames after cancelling a running
+  command, the shell agent returns `138` (`128+10`, its `wait` interrupted by the
+  `SIGUSR1` trap, even for a TERM-ignoring child), while the native agent reports
+  the reaped child's signal status `143` (`SIGTERM`) or `137` (`SIGKILL` after the
+  3 s grace); captured stdout/stderr prefixes and `truncated` flags agree. Through
+  the host's `WslAgent` + `agentExecutionHandle`, both `kill()` and caller
+  `AbortSignal` cancellation resolve `result()` identically on both backends
+  (`exitCode: null`, `signal: "SIGTERM"`, pre-stop captured output preserved,
+  `aborted` distinguishing caller abort). Differential suites:
+  `test/agent-parity.test.mjs` (`BACKEND-PARITY.md` §3c/§3d).
 - **The doctor's `git.win-safe` probe reports the Windows git trust through interop
   `git.exe`** — the `safe.directory` whitelist that WSL change review needs when
   Windows git is installed (see Terminals below).

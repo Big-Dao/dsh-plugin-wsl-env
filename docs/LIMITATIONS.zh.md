@@ -10,15 +10,15 @@
 
 - **新建文件默认权限为 `0600`**：覆盖写入与编辑沿用原权限位；若新文件需要可执行权限，请手动执行 `chmod`。
 - **agent 不可用时采用 fail closed**：文件操作直接返回 `FS_IO_ERROR` 并指明原因与恢复方式，不降级到 9p 回退路径。单次进程死亡会消耗一次即时重建额度，耗尽后按 `2 / 4 / 8 s` 退避重试 3 次，第 4 次死亡后不再恢复直至重启应用。
-- **native agent 仅凭明确证据降级并定期重探**：共享读取 agent 按 `(transport, distro)` 复用单实例，session runtime 按会话保持独立实例，各自拥有重建预算。仅当一次启动中原生入口失败而紧接着同一传输与发行版上的 shell 入口成功启动时，后续调用才临时切换为 shell agent，并在 5 分钟后重新尝试原生后端；若发行版自身不可达导致两条路径同时失败，不计入原生失败；准备阶段（复制、校验、权限检测）出错不会缓存为永久结论。
+- **native agent 仅凭明确证据降级并定期重探**：共享读取 agent 按 `(transport, distro)` 复用单实例，session runtime 按会话保持独立实例，按策略受限写入驻留则按完整 `bwrap` 挂载策略各自独立记账，均各自拥有重建预算。仅当一次启动中原生入口失败而紧接着同一实例上的 shell 入口成功启动时，后续调用才临时切换为 shell agent，并在 5 分钟后重新尝试原生后端；若发行版自身不可达导致两条路径同时失败，不计入原生失败；准备阶段（复制、校验、权限检测）出错不会缓存为永久结论（严格 `native` 模式下受限写入驻留在降级/怀疑期内拒绝回退 shell，原生恢复成功即解除）。
 - **变更守卫并非原子 Compare-And-Swap**：新建采用不覆盖的硬链接发布，覆盖写入在 `rename` 前复核版本号，不匹配时返回 `FS_STALE_VERSION`；但在最后一次版本校验与 `rename` 之间的极窄窗口内发生的外部修改仍可能被覆盖。
 - **取消写入的结果未定义**：被中断或超时的写操作可能在发行版留下未完成状态，重试前请先检查目标文件内容。
 - **写入与删除的持久性依托目录 `fsync`**：暂存文件写入后均先执行文件内容落盘，`write` / `move` / `delete` 完成后，shell agent（`sync -d`）与 native agent（`sync_dir` 目录 `sync_all`）都会对父目录尽力执行 `fsync`；不支持目录 `fsync` 的文件系统或缺少 `-d` 的精简工具链将静默降级。
-- **shell agent 依赖 GNU 工具链**：需要 coreutils、GNU `find`（支持 `-printf`）、`realpath`、`od` 与 GNU `dd`（支持 `iflag` 用于常规文件非阻塞读取）。精简 BusyBox 系统（如未装 `findutils` 的 Alpine）在切换至 shell agent 时会在列举与读取上报错；`auto` 默认选用的原生二进制无此依赖，仅显式配置 `agentBackend: shell` 时须安装 `findutils`。
+- **shell agent 依赖 GNU 工具链**：需要 coreutils、GNU `find`（支持 `-printf`）、`realpath`、`od` 与 GNU `dd`（支持 `iflag` 用于常规文件非阻塞读取）。精简 BusyBox 系统（如未装 `findutils` 的 Alpine）在切换至 shell agent 时会在列举与读取上报错；`auto` 默认选用的原生二进制无此依赖（受限 native 驻留的启动检查也只核对工作区物理目录，不要求 `base64` / `sha256sum`，但首次落地原生缓存的一次性复制脚本仍在沙箱外使用 `sh` 与 `sha256sum`）。除显式 `agentBackend: shell` 外，`auto` 在原生准备/启动失败或原生缓存路径被 `denyReads` / `/mnt` 遮蔽而回退到 shell 时，同样依赖这套 GNU 工具底线。
 
 - **含反斜杠的 Linux 文件名无法寻址**：反斜杠作为 UNC 路径分隔符，形如 `a\b.ts` 在坐标往返后会被解读为 `a/b.ts`，唯一解决办法是修改文件名避免使用反斜杠。
 - **文件名不是合法 UTF-8 的 Linux 条目无法寻址**：目录列表与 realpath 结果经宿主按 UTF-8 文本传递，非法字节在回送前即被替换，后续操作一律 `notfound`。协议本身是字节透明的（base64），限制在宿主字符串层与 UNC 坐标系，两种驻留 agent 表现一致。在发行版内重命名该文件（如 `mv $'bad\xffname' goodname`）即可恢复可达。
-- **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。
+- **受限写入运行在独立的 `bwrap` 常驻 agent 中**：由内核强制拦截工作区外写入（返回 `FS_SANDBOX_DENIED`）。开启此保护需依赖 `bubblewrap`，策略切换需拉起对应常驻进程；授予 `/tmp` 或 `/dev/shm` 的写入均落在发行版真实临时目录中。默认 `agentBackend: auto` 下受限写入驻留在 `bwrap` 内运行静态 musl 原生二进制（`native` 在无法准备原生入口或被遮蔽时显式拒绝；`shell` 强制 shell 脚本），两个入口共享完全相同的 `bwrap` 挂载表。
 - **`glob` / `grep` 直接调用发行版自带 `rg`**：缺少 `rg` 时显式以退出码 127 报错并给出安装指引，绝不静默降级为不遵守 `.gitignore` 的 `grep`；工作目录缺失返回 `rg` 退出码 2（区分于“无匹配”的 `1`）。命令与 agent 继承 `wsl.exe` 默认 `PATH`，因此 `~/.local/bin` 等用户级安装通常不在默认 `PATH` 上，建议装至系统路径或配置 `PATH`。安装参考：`wsl.exe -d <distro> -u root -- sh -c "apt-get update -qq && apt-get install -y --no-install-recommends bubblewrap git ripgrep inotify-tools"`（注：`--install` 仅在缺少 `bubblewrap` 时执行装包）。**Layer B（execution host）例外**：`environment-wsl` 为守护进程另行探测 `rg` 并要求版本 >= 14.0.0，缺失或过旧时默认从 npm registry 自动安装上游固定的 `@vscode/ripgrep` 1.18.0 到 `~/.cache/dsh-wsl/environment/ripgrep/`（SHA-512 SRI 与可执行文件 SHA-256 校验，`bootstrapRipgrep: false` 可禁用，`ripgrepSource` 可换镜像；显式绝对路径 `ripgrepPath` 无效时直接报错，自动引导失败则守护进程不带 `--ripgrep` 优雅降级）；该行为不改变 Layer A 直接调用发行版 `rg`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 - **`watch()` 提供粗粒度失效而非逐文件事件**：Layer A 条件允许时使用 0.5 秒合并的递归 `inotify`，否则退回 `find -newer` 轮询（轮询会遗漏保持既有 `mtime` 的就地覆盖如 `cp -p` 或旧时间戳解压）；单文件目标监视 `mtime:size`。Layer B 占位工作区优先通过按发行版复用的发行版内 Node `fs.watch` 事件中心监听目录直接子项或文件父目录（突发合并、零稳态 daemon RPC，不依赖 `inotify-tools`，且受限 `denyReads` 下直接或符号链接目标命中时以 `FS_READ_DENIED` 拒绝），不可用时自动回退为单 RPC 自适应退避轮询（1s–5s，错误退避 2s–15s）。从 Windows 侧对 9p 共享监听仍不受支持。
 - **按命令隔离时命令与写入工具的 `/tmp` 隔离**：当 `sessionSandbox: false` 或 `sessionSandbox: auto` 回退到按命令沙箱时，命令所见 `/tmp` 为私有 `tmpfs` 而写入工具使用发行版真实 `/tmp`，跨端共享临时文件应放入工作区；当会话 runtime（systemd scope）启用时两者共享同一发行版真实临时区，无此分裂。
@@ -246,6 +246,13 @@
   这个 `wsl.exe` 自身的启动需要数百毫秒；若旧命令恰在窗口内完成、下一条
   命令已开始执行，信号可能落在下一条命令上。序列号守卫排除了绝大多数
   误发，但投递延迟无法在宿主侧消除；KILL 帧是不依赖信号的兜底路径。
+- **取消后的裸线协议退出码两端不同（宿主执行句柄已归一化）**：直接读取 `RES` 帧时，
+  shell agent 因 `wait` 被 `SIGUSR1` 陷阱中断而返回 `138`（`128+10`，忽略 TERM 的命令也如此），
+  native agent 回收被信号终止的子进程而返回 `143`（SIGTERM）或 3 秒宽限期后 KILL 的 `137`（SIGKILL）；
+  捕获的 stdout/stderr 前缀与 `truncated` 标志两端一致。经宿主 `WslAgent` + `agentExecutionHandle`
+  调用时，`kill()` 与调用方 `AbortSignal` 取消的 `result()` 对两者完全对齐（`exitCode: null`、
+  `signal: "SIGTERM"`、保留取消前已捕获输出，`aborted` 区分调用方取消），差分测试见
+  `test/agent-parity.test.mjs`（`BACKEND-PARITY.md` §3c/§3d）。
 - **doctor 的 `git.win-safe` 探针通过 interop 的 `git.exe` 报告 Windows git
   的信任状态** —— 装了 Windows git 时，WSL 变更审查需要那份
   `safe.directory` 白名单（见下文"终端"）。

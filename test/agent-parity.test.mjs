@@ -12,7 +12,7 @@
  *   node --test test/agent-parity.test.mjs
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +26,8 @@ import {
   encodeB64,
   encodeSetEnv,
 } from "../lib/agent-protocol.js";
+import { WslAgent } from "../lib/agent.js";
+import { agentExecutionHandle } from "../lib/agent-exec.js";
 import { AgentWireSession } from "./agent-wire-session.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -480,4 +482,307 @@ test("shell and native residents agree across wire protocol and filesystem corpu
     await Promise.all([shell.close(), native.close()]);
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("output capture budget parity between shell and native residents", { skip: CAN_RUN ? false : "Linux x86_64 native binary required" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-agent-budget-"));
+  const shellRunDir = join(root, "run-shell");
+  const nativeRunDir = join(root, "run-native");
+  mkdirSync(shellRunDir, { recursive: true });
+  mkdirSync(nativeRunDir, { recursive: true });
+
+  const exactPath = join(root, "exact.bin");
+  const overPath = join(root, "over.bin");
+  const bigOutPath = join(root, "big-out.bin");
+  const bigErrPath = join(root, "big-err.bin");
+  const utf8Path = join(root, "utf8.bin");
+  writeFileSync(exactPath, Buffer.alloc(1024, 0x61));
+  writeFileSync(overPath, Buffer.alloc(1025, 0x61));
+  writeFileSync(bigOutPath, Buffer.alloc(262_144, 0x6f));
+  writeFileSync(bigErrPath, Buffer.alloc(131_072, 0x65));
+  writeFileSync(utf8Path, Buffer.from("测".repeat(100), "utf8")); // 300 bytes, 3-byte code points
+
+  const shell = new AgentSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: shellRunDir });
+  const native = new AgentSession(NATIVE_AGENT, [], { DSH_AGENT_RUN_DIR: nativeRunDir });
+
+  /** @param {AgentSession} session */
+  const runnerFor = (session) => ({
+    exec: (/** @type {{ cwd: string, argv: string[], timeoutMs?: number, maxOutputBytes?: number }} */ request) =>
+      session.startExec(request.cwd, request.argv, {
+        timeoutMs: request.timeoutMs ?? 0,
+        maxOutputBytes: request.maxOutputBytes ?? 0,
+      }).result,
+  });
+
+  const cases = [
+    {
+      label: "exact cap is not marked truncated",
+      script: `cat "${exactPath}"`,
+      cap: 1024,
+      outLength: 1024,
+      errLength: 0,
+      truncated: { stdout: false, stderr: false },
+      lossy: false,
+    },
+    {
+      label: "one byte over cap cuts stdout only",
+      script: `cat "${overPath}"`,
+      cap: 1024,
+      outLength: 1024,
+      errLength: 0,
+      truncated: { stdout: true, stderr: false },
+      lossy: false,
+    },
+    {
+      label: "flood on both streams drains past cap and exits 0",
+      script: `cat "${bigOutPath}"; cat "${bigErrPath}" >&2`,
+      cap: 4096,
+      outLength: 4096,
+      errLength: 4096,
+      truncated: { stdout: true, stderr: true },
+      lossy: false,
+    },
+    {
+      label: "stdout over cap while stderr stays under",
+      script: `cat "${overPath}"; head -c 64 /dev/zero >&2`,
+      cap: 1024,
+      outLength: 1024,
+      errLength: 64,
+      truncated: { stdout: true, stderr: false },
+      lossy: false,
+    },
+    {
+      label: "stderr over cap while stdout stays under",
+      script: `head -c 64 /dev/zero; cat "${bigErrPath}" >&2`,
+      cap: 1024,
+      outLength: 64,
+      errLength: 1024,
+      truncated: { stdout: false, stderr: true },
+      lossy: false,
+    },
+    {
+      label: "zero budget means unlimited",
+      script: `cat "${bigOutPath}"`,
+      cap: 0,
+      outLength: 262_144,
+      errLength: 0,
+      truncated: { stdout: false, stderr: false },
+      lossy: false,
+    },
+    {
+      label: "multibyte UTF-8 cut mid-codepoint is byte-exact and lossy",
+      script: `cat "${utf8Path}"`,
+      cap: 64,
+      outLength: 64,
+      errLength: 0,
+      truncated: { stdout: true, stderr: false },
+      lossy: true,
+    },
+  ];
+
+  try {
+    await Promise.all([shell.hello, native.hello]);
+    for (const item of cases) {
+      // 3c-i. Wire-level capture bytes, exit code, and truncation flags agree.
+      const [shRes, naRes] = await Promise.all([
+        shell.startExec(root, ["sh", "-c", item.script], { maxOutputBytes: item.cap }).result,
+        native.startExec(root, ["sh", "-c", item.script], { maxOutputBytes: item.cap }).result,
+      ]);
+      assert.equal(shRes.exitCode, 0, `${item.label}: shell exits 0`);
+      assert.equal(naRes.exitCode, shRes.exitCode, `${item.label}: exit code parity`);
+      assert.equal(shRes.stdout.length, item.outLength, `${item.label}: shell stdout length`);
+      assert.equal(naRes.stdout.length, item.outLength, `${item.label}: native stdout length`);
+      assert.equal(shRes.stderr.length, item.errLength, `${item.label}: shell stderr length`);
+      assert.equal(naRes.stderr.length, item.errLength, `${item.label}: native stderr length`);
+      assert.deepEqual(shRes.truncated, item.truncated, `${item.label}: shell truncated flags`);
+      assert.deepEqual(naRes.truncated, item.truncated, `${item.label}: native truncated flags`);
+      assert.ok(shRes.stdout.equals(naRes.stdout), `${item.label}: captured stdout bytes identical`);
+      assert.ok(shRes.stderr.equals(naRes.stderr), `${item.label}: captured stderr bytes identical`);
+
+      // 3c-ii. Host bash-handle result shape agrees, including lossy/truncated flags.
+      const shHandle = agentExecutionHandle({ agent: runnerFor(shell), cwd: root, argv: ["sh", "-c", item.script], maxOutputBytes: item.cap });
+      const naHandle = agentExecutionHandle({ agent: runnerFor(native), cwd: root, argv: ["sh", "-c", item.script], maxOutputBytes: item.cap });
+      const [shCanonical, naCanonical] = await Promise.all([shHandle.result(), naHandle.result()]);
+      assert.deepEqual(naCanonical, shCanonical, `${item.label}: canonical bash result parity`);
+      assert.equal(shCanonical.exitCode, 0);
+      assert.equal(shCanonical.stdout.truncated, item.truncated.stdout);
+      assert.equal(shCanonical.stderr.truncated, item.truncated.stderr);
+      assert.equal(shCanonical.stdout.lossy, item.lossy, `${item.label}: lossy flag`);
+      await shell.ping();
+      await native.ping();
+    }
+  } finally {
+    await Promise.all([shell.close(), native.close()]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cancel (KILL) exit dialect and post-cancel health parity", { skip: CAN_RUN ? false : "Linux x86_64 native binary required" }, async (t) => {
+  await t.test("wire cancel pins each backend's exit dialect and keeps captures and follow-ups clean", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dsh-agent-wire-cancel-"));
+    const shellRunDir = join(root, "run-shell");
+    const nativeRunDir = join(root, "run-native");
+    mkdirSync(shellRunDir, { recursive: true });
+    mkdirSync(nativeRunDir, { recursive: true });
+    const shell = new AgentSession("sh", [SHELL_AGENT], { DSH_AGENT_RUN_DIR: shellRunDir }, { requestTimeoutMs: 15_000 });
+    const native = new AgentSession(NATIVE_AGENT, [], { DSH_AGENT_RUN_DIR: nativeRunDir }, { requestTimeoutMs: 15_000 });
+
+    try {
+      const [shHello] = await Promise.all([shell.hello, native.hello]);
+      assert.ok(shHello.pid !== undefined, "shell HELLO carries its pid for USR1");
+      const cases = [
+        {
+          label: "TERM-obedient command",
+          script: "printf 'out-start'; printf 'err-start' >&2; sleep 30",
+          // Wire difference declared in LIMITATIONS/BACKEND-PARITY: the shell's
+          // `wait` is interrupted by the SIGUSR1 trap (128 + SIGUSR1 = 138 on
+          // Linux x86_64), while native reaps the child killed by SIGTERM
+          // (128 + SIGTERM = 143). Host `agentExecutionHandle.result()`
+          // normalizes both below.
+          shExit: 128 + 10,
+          naExit: 128 + 15,
+          errText: "err-start",
+        },
+        {
+          label: "TERM-ignoring command escalated to SIGKILL after the 3s grace",
+          script: 'trap "" TERM; printf "out-start"; sleep 30',
+          shExit: 128 + 10,
+          naExit: 128 + 9,
+          errText: "",
+        },
+      ];
+
+      let round = 0;
+      for (const item of cases) {
+        round += 1;
+        const shReq = shell.startExec(root, ["sh", "-c", item.script], { maxOutputBytes: 4096 });
+        const naReq = native.startExec(root, ["sh", "-c", item.script], { maxOutputBytes: 4096 });
+        await Promise.all([shReq.acked, naReq.acked]);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        process.kill(Number(shHello.pid), "SIGUSR1");
+        native.kill(naReq.id);
+        const [shRes, naRes] = await Promise.all([shReq.result, naReq.result]);
+
+        assert.equal(shRes.exitCode, item.shExit, `${item.label}: shell wire exit dialect`);
+        assert.equal(naRes.exitCode, item.naExit, `${item.label}: native wire exit dialect`);
+        assert.notEqual(shRes.exitCode, 0);
+        assert.notEqual(naRes.exitCode, 0);
+        assert.equal(shRes.stdout.toString("utf8"), "out-start", `${item.label}: shell partial stdout`);
+        assert.equal(naRes.stdout.toString("utf8"), shRes.stdout.toString("utf8"), `${item.label}: stdout parity`);
+        assert.equal(shRes.stderr.toString("utf8"), item.errText, `${item.label}: shell stderr`);
+        assert.equal(naRes.stderr.toString("utf8"), shRes.stderr.toString("utf8"), `${item.label}: stderr parity`);
+        assert.deepEqual(shRes.truncated, { stdout: false, stderr: false });
+        assert.deepEqual(naRes.truncated, shRes.truncated);
+
+        // Both residents survive the cancel and serve an unpolluted next request.
+        await Promise.all([shell.ping(), native.ping()]);
+        const tag = `clean-after-cancel-${round}`;
+        const [shNext, naNext] = await Promise.all([
+          shell.exec(root, ["sh", "-c", `printf %s "${tag}"`]),
+          native.exec(root, ["sh", "-c", `printf %s "${tag}"`]),
+        ]);
+        assert.equal(shNext.exitCode, 0);
+        assert.equal(naNext.exitCode, 0);
+        assert.equal(shNext.stdout.toString("utf8"), tag);
+        assert.equal(naNext.stdout.toString("utf8"), tag);
+      }
+    } finally {
+      await Promise.all([shell.close(), native.close()]);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test("host WslAgent + agentExecutionHandle normalize kill() and caller abort identically", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dsh-agent-host-cancel-"));
+    const shellRunDir = join(root, "run-shell");
+    const nativeRunDir = join(root, "run-native");
+    const work = join(root, "work");
+    mkdirSync(shellRunDir, { recursive: true });
+    mkdirSync(nativeRunDir, { recursive: true });
+    mkdirSync(work, { recursive: true });
+
+    const shDigest = createHash("sha256").update(readFileSync(SHELL_AGENT)).digest("hex");
+    const naDigest = createHash("sha256").update(readFileSync(NATIVE_AGENT)).digest("hex");
+    /** @type {string[]} */
+    const shSignals = [];
+    /** @type {string[]} */
+    const naSignals = [];
+    /** @param {string} kind @param {string} path @param {string} digest @param {string} runDir @param {string[]} signals */
+    const localAgent = (kind, path, digest, runDir, signals) => new WslAgent({
+      distro: "parity-local",
+      scriptPath: path,
+      expectedDigest: digest,
+      signalable: kind === "shell",
+      serialRequests: kind === "shell",
+      spawnTransport: () => spawn(kind === "shell" ? "sh" : path, kind === "shell" ? [path] : [], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, PATH: "/usr/bin:/bin", DSH_AGENT_RUN_DIR: runDir },
+      }),
+      signalTransport: (/** @type {{ pid: number, signal: NodeJS.Signals }} */ options) => {
+        signals.push(options.signal);
+        try { process.kill(options.pid, options.signal); } catch { /* already gone */ }
+      },
+    });
+    const shellAgent = localAgent("shell", SHELL_AGENT, shDigest, shellRunDir, shSignals);
+    const nativeAgent = localAgent("native", NATIVE_AGENT, naDigest, nativeRunDir, naSignals);
+
+    try {
+      for (const mode of ["kill", "caller-abort"]) {
+        for (const command of [
+          { label: "TERM-obedient", script: "printf before-stop; printf err-before-stop >&2; sleep 30", err: "err-before-stop" },
+          { label: "TERM-ignoring", script: 'trap "" TERM; printf before-stop; sleep 30', err: "" },
+        ]) {
+          const runOne = async (/** @type {WslAgent} */ agent) => {
+            const controller = new AbortController();
+            const handle = agentExecutionHandle({
+              agent,
+              cwd: work,
+              argv: ["sh", "-c", command.script],
+              maxOutputBytes: 4096,
+              signal: controller.signal,
+              finalAnswerGraceMs: 6_000,
+            });
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            if (mode === "kill") {
+              assert.equal(handle.kill(), true);
+              assert.equal(handle.kill(), false, "second kill() is a no-op");
+            } else {
+              controller.abort(new Error("caller cancelled"));
+            }
+            return handle.result();
+          };
+          const [shResult, naResult] = await Promise.all([runOne(shellAgent), runOne(nativeAgent)]);
+          assert.deepEqual(naResult, shResult, `${mode} ${command.label}: host cancel dialect parity`);
+          assert.deepEqual(shResult, {
+            exitCode: null,
+            signal: "SIGTERM",
+            timedOut: false,
+            aborted: mode === "caller-abort",
+            timeoutMs: 0,
+            stdout: { text: "before-stop", lossy: false, truncated: false },
+            stderr: { text: command.err, lossy: false, truncated: false },
+          });
+        }
+      }
+
+      // Native cancellation used only KILL frames (zero USR1 signals to native);
+      // shell cancellation used USR1 signals.
+      assert.equal(naSignals.length, 0, "native resident is never sent USR1");
+      assert.ok(shSignals.length > 0 && shSignals.every((signal) => signal === "SIGUSR1"), "shell resident cancelled via SIGUSR1");
+      assert.equal(shellAgent.status().state, "ready");
+      assert.equal(nativeAgent.status().state, "ready");
+
+      const [shAfter, naAfter] = await Promise.all([
+        shellAgent.exec({ cwd: work, argv: ["sh", "-c", "printf still-alive"], timeoutMs: 2_000 }),
+        nativeAgent.exec({ cwd: work, argv: ["sh", "-c", "printf still-alive"], timeoutMs: 2_000 }),
+      ]);
+      assert.equal(shAfter.exitCode, 0);
+      assert.equal(naAfter.exitCode, 0);
+      assert.equal(shAfter.stdout.toString("utf8"), "still-alive");
+      assert.equal(naAfter.stdout.toString("utf8"), "still-alive");
+    } finally {
+      await Promise.all([shellAgent.close(), nativeAgent.close()]);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

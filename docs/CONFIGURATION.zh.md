@@ -200,7 +200,7 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 | `shell` | `''` | 空则解析发行版用户的登录 shell（先 `getent passwd`，再 `$SHELL`）。两条探测都失败时命令直接报错，而不是落到另一个 shell——在此设置绝对 Linux 路径可固定一个。 |
 | `loginShell` | `true`（shipped） | 对 POSIX shell 使用登录语义。非 POSIX shell 使用各自的命令形式。 |
 | `agent` | `true` | 使用常驻 agent。不可用时，命令走一次性的 `wsl.exe` 路径。设为 `false` 则总是走该路径。Cwd 与沙箱拒绝会被直接返回。 |
-| `agentBackend` | `auto`（shipped） | `auto` 选择包内 `agent/native/linux-<arch>/dsh-wsl-agent` 的静态 musl 二进制或 `DSH_WSL_AGENT_NATIVE` 覆盖；否则使用 shell agent。`native` 在准备失败时报错；`shell` 强制使用 shell agent。适用于命令、受限写入和共享读取。 |
+| `agentBackend` | `auto`（shipped） | `auto` 选择包内 `agent/native/linux-<arch>/dsh-wsl-agent` 的静态 musl 二进制或 `DSH_WSL_AGENT_NATIVE` 覆盖；否则使用 shell agent。`native` 在准备失败时报错；`shell` 强制使用 shell agent。适用于命令、共享读取以及所有受限写入（会话 runtime 和未启用/回退时的按策略受限写入驻留均包含）：受限写入在每次启动时于同一 `bwrap` profile 内直接运行原生二进制或 `sh wsl-agent.sh`；原生缓存路径若被 `denyReads` 或 `interopVisibility: masked` 的 `/mnt` 遮蔽，`auto` 回退到 shell 驻留，`native` 则显式拒绝。 |
 | `sessionSandbox` | `false`；shipped 为 `auto` | `auto`（shipped 默认）在 systemd 与 Linger 就绪时把会话跑在持久的 systemd user scope 中，否则自动回退为按命令 `bwrap` 隔离。`true` 严格要求会话 scope（要求 `agent: true`、systemd 为 PID 1、`systemd-run` 与 `loginctl enable-linger <user>`）。`false` 始终使用按命令沙箱。结果会报告 `sessionScope: 'session'` 或 `'per-command'`。 |
 | `sandbox` | `true` | 用 `bwrap` 约束命令。`bwrap` 缺失或不可用时关闭（fail closed）。`false` 则不加约束地运行命令。 |
 | `interopVisibility` | 未设置；有效默认值为 `visible` | `visible`、`masked` 或 `disabled`。见 [Windows interop](#windows-interop)。 |

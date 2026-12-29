@@ -21,6 +21,7 @@ import { AgentRequestStateUnknownError, AgentUnavailableError, BASH_TIMEOUT_REAS
 import { WslAgent, agentLeaseEnv, agentRunDirEnv, pinnedWindowsEnv } from "../lib/agent.js";
 import { effectiveMaskWindowsDrive } from "../lib/index.js";
 import { confinedAgent, resetConfinedAgents, runSpawnChecklist, spawnChecklistScript } from "../lib/agent-confined.js";
+import { configureAgentBackend } from "../lib/native-agent.js";
 import { AGENT_PRIVATE_RUN_DIR, bwrapProfileArgs, prefixPrivateRunDir } from "../lib/bwrap.js";
 
 /** The suite's totals: a check this host cannot run counts as skipped, never as passed. */
@@ -2184,13 +2185,22 @@ await check("an async prepare selects the entry before the first spawn", async (
   await agent.close();
 });
 
-checkReg("workspace-write prepares the workspace root; read-only does not", () => {
+checkReg("workspace-write prepares the workspace root; shell read-only prepare returns undefined without spawning", async () => {
   resetConfinedAgents();
-  const confined = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" } });
-  assert.equal(typeof confined.prepare, "function", "the mode that binds the root must create it first");
-  resetConfinedAgents();
-  const readOnly = confinedAgent({ distro: "ubuntu", policy: { mode: "read-only", workspaceRoot: "/" } });
-  assert.equal(readOnly.prepare, undefined, "read-only binds /, which always exists");
+  configureAgentBackend("shell");
+  try {
+    const confined = confinedAgent({ distro: "ubuntu", policy: { mode: "workspace-write", workspaceRoot: "/home/u/ws" } });
+    assert.equal(typeof confined.prepare, "function", "the mode that binds the root must create it first");
+    resetConfinedAgents();
+    // Default wsl.exe is unreachable on this Linux host: resolving proves read-only
+    // under shell backend runs no checklist round trip.
+    const readOnly = confinedAgent({ distro: "ubuntu", policy: { mode: "read-only", workspaceRoot: "/" } });
+    assert.equal(typeof readOnly.prepare, "function", "every confined agent carries a backend-aware prepare hook");
+    assert.equal(await readOnly.prepare?.(), undefined, "shell read-only prepare selects the default shell entry with no checklist");
+  } finally {
+    configureAgentBackend("auto");
+    resetConfinedAgents();
+  }
 });
 
 checkReg("the checklist script names its steps in order and takes the root as $1", () => {

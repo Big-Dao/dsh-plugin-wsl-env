@@ -361,6 +361,7 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       networkIsolation: config.networkIsolation,
       socketIsolation: config.socketIsolation,
       denyReads: [...config.denyReads],
+      allowDevices: [...config.allowDevices],
     });
     const controller = createWslConfigDiscovery({
       execHosts,

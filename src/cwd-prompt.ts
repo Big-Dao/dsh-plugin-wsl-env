@@ -304,6 +304,8 @@ export interface OuterDaemonConfinement {
   readonly confined?: boolean;
   /** Outer daemon bwrap mode (`"workspace-write"` or `"read-only"`). */
   readonly mode?: string;
+  /** Allowlisted device names passed through the outer daemon profile. */
+  readonly allowDevices?: readonly string[];
 }
 
 /**
@@ -333,8 +335,11 @@ export function policyText(
   if (mode === "danger-full-access") {
     if (outerDaemon?.confined === true) {
       const outerMode = outerDaemon.mode ?? "workspace-write";
+      const devNote = outerDaemon.allowDevices?.includes("kvm") === true
+        ? "/dev is minimal (hiding host /dev nodes such as GPU devices; /dev/kvm is passed through when present via allowDevices)"
+        : "/dev is minimal (hiding /dev/kvm and GPU device nodes)";
       parts.push(
-        `No per-session file fence is applied, but the WSL execution-host daemon still runs inside an outer bwrap (${outerMode}): /dev is minimal (hiding /dev/kvm and GPU device nodes), NoNewPrivs blocks sudo, and paths outside $HOME, temp areas, and writableRoots remain read-only. ${PARTIAL_NOTE}`,
+        `No per-session file fence is applied, but the WSL execution-host daemon still runs inside an outer bwrap (${outerMode}): ${devNote}, NoNewPrivs blocks sudo, and paths outside $HOME, temp areas, and writableRoots remain read-only. ${PARTIAL_NOTE}`,
       );
       return parts.join(" ");
     }
@@ -481,13 +486,17 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
       if (!isLayerB) return undefined;
       const envPolicy = readService("wslEnvironmentPolicy");
       if (envPolicy !== undefined && envPolicy !== null && typeof envPolicy === "object") {
-        const snapshot = envPolicy as { sandbox?: unknown; sandboxMode?: unknown; confined?: unknown };
+        const snapshot = envPolicy as { sandbox?: unknown; sandboxMode?: unknown; confined?: unknown; allowDevices?: unknown };
         const confined = typeof snapshot.confined === "boolean"
           ? snapshot.confined
           : (snapshot.sandbox !== false && snapshot.sandboxMode !== "danger-full-access");
+        const allowDevices = Array.isArray(snapshot.allowDevices)
+          ? snapshot.allowDevices.filter((x): x is string => typeof x === "string")
+          : undefined;
         return {
           confined,
           mode: typeof snapshot.sandboxMode === "string" ? snapshot.sandboxMode : "workspace-write",
+          ...(allowDevices === undefined ? {} : { allowDevices }),
         };
       }
       if (hostId !== undefined && hostId.startsWith("wsl-")) {

@@ -1005,7 +1005,10 @@ Under the default Layer B mode, `environment-wsl-config` adds an outer `bwrap`
 around the shared daemon (`sandboxMode: workspace-write` by default). Even when
 a single session switches to `danger-full-access`, that outer `bwrap` still
 hides `/dev/kvm` and GPU device nodes, blocks `sudo` via `NoNewPrivs`, and
-leaves paths outside `$HOME` read-only. To remove the outer layer in Layer B,
+leaves paths outside `$HOME` read-only. If only `/dev/kvm` is needed while
+keeping the outer `bwrap` fence, set `allowDevices: ["kvm"]` on
+`environment-wsl-config` instead (visible only to `danger-full-access`
+sessions); to remove the outer layer in Layer B,
 change "Layer B daemon outer sandbox" in the **Settings → WSL Environment**
 Policy Card, or set `sandboxMode: danger-full-access` (keeping
 `daemonRuntime: electron`) in `cordis.patch.yml` as documented under

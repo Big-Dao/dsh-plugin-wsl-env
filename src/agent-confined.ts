@@ -31,7 +31,7 @@
  *
  * @module dsh-plugin-wsl-env/agent-confined
  */
-import { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix, type AllowedDeviceName, type BwrapDenyMasks } from "./bwrap.js";
+import { AGENT_PRIVATE_RUN_DIR, bwrapArgvPrefix, type BwrapDenyMasks } from "./bwrap.js";
 import { toLinuxPath } from "./paths.js";
 import { agentScriptDigest, agentScriptPath } from "./agent-shared.js";
 import { WslAgent } from "./agent.js";
@@ -170,8 +170,6 @@ interface ConfinedAgentRequest {
    * resident's lifetime.
    */
   denyMasks?: BwrapDenyMasks;
-  /** Allowlisted physical device nodes the resident's profile passes through. */
-  allowDevices?: readonly AllowedDeviceName[];
 }
 
 /**
@@ -182,7 +180,7 @@ interface ConfinedAgentRequest {
  * @param request - the confinement request.
  * @returns the confined resident for this key.
  */
-export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm, writableRoots = [], socketMasks = [], maskInterop = false, denyMasks = { dirs: [], files: [] }, allowDevices = [] }: ConfinedAgentRequest): WslAgent {
+export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindowsDrive = false, realTmp = true, realShm, writableRoots = [], socketMasks = [], maskInterop = false, denyMasks = { dirs: [], files: [] } }: ConfinedAgentRequest): WslAgent {
   // One coerced profile decides the cache key and the mount table alike: a
   // JS caller handing down a non-boolean (a `.mjs` probe passing null or 1)
   // used to split the two — the key read `realShm` by truthiness while the
@@ -200,7 +198,7 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
   // on the first policy's resident. The root is keyed in the spelling the
   // profile binds.
   const linuxRoot = toLinuxPath(policy.workspaceRoot);
-  const key = `${wslPath}\0${distro}\0${policy.mode}\0${linuxRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${JSON.stringify(writableRoots)}\0${JSON.stringify(socketMasks)}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}\0${JSON.stringify(allowDevices)}`;
+  const key = `${wslPath}\0${distro}\0${policy.mode}\0${linuxRoot}\0${maskWindowsDrive ? "masked" : "visible"}\0${realTmpProfile ? "real" : "ephemeral"}\0${realShmProfile ? "real" : "ephemeral"}\0${JSON.stringify(writableRoots)}\0${JSON.stringify(socketMasks)}\0${maskInterop ? "interop-masked" : "interop-visible"}\0${JSON.stringify([denyMasks.dirs ?? [], denyMasks.files ?? []])}`;
   let agent = confinedAgents.get(key);
   if (agent === undefined) {
     /**
@@ -244,7 +242,6 @@ export function confinedAgent({ distro, wslPath = "wsl.exe", policy, maskWindows
         socketMasks,
         maskInterop,
         denyMasks,
-        allowDevices,
         // No PID namespace for a RESIDENT. This one runs only the fs
         // protocol, so the per-command reason for `--unshare-pid` (a
         // command's background descendants die with it) does not apply — and

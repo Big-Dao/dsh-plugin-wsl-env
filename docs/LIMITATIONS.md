@@ -876,7 +876,10 @@ directories proceed.
     `daemon.js` adds an inner `bwrap` per session policy. Even when a session
     selects `danger-full-access` (skipping the inner layer), the default outer
     layer still hides `/dev/kvm` and GPU nodes, blocks `sudo` via
-    `NoNewPrivs: 1`, and leaves paths outside `$HOME` read-only. Setting
+    `NoNewPrivs: 1`, and leaves paths outside `$HOME` read-only. If only
+    `/dev/kvm` is needed while keeping the outer `bwrap` fence, set
+    `allowDevices: ["kvm"]` on `environment-wsl-config` instead (visible only
+    to `danger-full-access` sessions). Setting
     `environment-wsl-config` to `sandboxMode: danger-full-access` in the
     **Settings → WSL Environment** Policy Card or `cordis.patch.yml` (keep
     `daemonRuntime: electron` when editing manually) removes the outer `bwrap`:

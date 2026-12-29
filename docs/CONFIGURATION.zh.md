@@ -706,7 +706,7 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 退出——三行均为 `sandbox: false` 且 `sessionSandbox: false`——doctor
 仍会以**警告**点名无约束状态并跳过围栏冒烟；该选择退出永不阻断裁决。
 
-在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让 `$HOME` 外目录保持只读。如需在 Layer B 中放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
+在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让 `$HOME` 外目录保持只读。若仅需 `/dev/kvm` 且希望保留外层围栏，可在 `environment-wsl-config` 中改配 `allowDevices: ["kvm"]`（仅对 `danger-full-access` 会话可见）；如需整体放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
 
 ### 消息语言
 

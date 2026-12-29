@@ -65,6 +65,14 @@ export declare function validateAllowDevicesConfig(entries: unknown): AllowedDev
  */
 export declare function allowDevicesCheckArgv(wslPath: string, distro: string, devices: readonly AllowedDeviceName[]): string[];
 /**
+ * How long verified device-node facts stay fresh. Keeps Layer A bursts from
+ * spawning a `wsl.exe` probe on every command while still noticing a node that
+ * appears or disappears later; a failed probe is never cached.
+ */
+export declare const ALLOWED_DEVICES_TTL_MS = 60000;
+/** Test hook: forget the remembered device-node facts. */
+export declare function resetAllowedDevicesCache(): void;
+/**
  * Parse the probe's `<path>|<state>` lines into per-path states.
  *
  * @param output - stdout from the check script.

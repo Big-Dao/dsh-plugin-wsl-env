@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { ALLOWED_DEVICE_NAMES, ALLOWED_DEVICE_PATHS, allowDevicePaths, bwrapArgvPrefix } from "../lib/bwrap.js";
-import { allowDevicesCheckArgv, parseAllowedDeviceStates, resolveAllowedDevices, validateAllowDevicesConfig } from "../lib/allowed-devices.js";
+import { allowDevicesCheckArgv, parseAllowedDeviceStates, resetAllowedDevicesCache, resolveAllowedDevices, validateAllowDevicesConfig } from "../lib/allowed-devices.js";
 
 test("allowDevices is a fixed name-only allowlist and rejects paths or unknown names", () => {
   assert.deepEqual(ALLOWED_DEVICE_NAMES, ["kvm"]);
@@ -38,9 +38,19 @@ test("bwrapArgvPrefix expands allowDevices right after --dev /dev and adds nothi
     () => bwrapArgvPrefix({ mode: "read-only", workspaceRoot: "/" }, { allowDevices: /** @type {any} */ (["gpu"]) }),
     /unknown allowDevices/u,
   );
+  for (const protoKey of ["toString", "constructor", "__proto__"]) {
+    assert.throws(
+      () => allowDevicePaths([protoKey]),
+      /unknown allowDevices/u,
+      `rejects Object.prototype property ${protoKey} instead of throwing TypeError`,
+    );
+  }
 });
 
-test("device check argv is positional and the shell script reports physically present nodes", { skip: process.platform !== "linux" }, () => {
+test("device check argv is positional, omits -d when distro is empty, and the shell script reports physically present nodes", { skip: process.platform !== "linux" }, () => {
+  const defaultDistroArgv = allowDevicesCheckArgv("wsl.exe", "", ["kvm"]);
+  assert.deepEqual(defaultDistroArgv.slice(0, 4), ["wsl.exe", "--exec", "sh", "-c"]);
+  assert.equal(defaultDistroArgv.includes("-d"), false, "empty distro omits -d flag");
   const argv = allowDevicesCheckArgv("wsl.exe", "ubuntu", ["kvm"]);
   assert.deepEqual(argv.slice(0, 6), ["wsl.exe", "-d", "ubuntu", "--exec", "sh", "-c"]);
   assert.equal(argv[7], "wsl-allow-devices");
@@ -58,6 +68,7 @@ test("device check argv is positional and the shell script reports physically pr
 });
 
 test("resolveAllowedDevices grants only a verified character device and makes no probe for an empty list", async () => {
+  resetAllowedDevicesCache();
   let calls = 0;
   const granted = await resolveAllowedDevices({
     devices: ["kvm"],
@@ -73,6 +84,7 @@ test("resolveAllowedDevices grants only a verified character device and makes no
   assert.deepEqual(granted.skipped, []);
 
   for (const [state, reason] of [["missing", "missing"], ["symlink", "symlink"], ["regular-file", "not-character-device"]]) {
+    resetAllowedDevicesCache();
     /** @type {string[]} */
     const diagnostics = [];
     const result = await resolveAllowedDevices({
@@ -108,6 +120,7 @@ test("resolveAllowedDevices grants only a verified character device and makes no
 });
 
 test("resolveAllowedDevices turns a failed probe into a skip diagnostic rather than an exception", async () => {
+  resetAllowedDevicesCache();
   /** @type {string[]} */
   const diagnostics = [];
   const result = await resolveAllowedDevices({
@@ -127,6 +140,7 @@ test("resolveAllowedDevices turns a failed probe into a skip diagnostic rather t
 });
 
 test("resolveAllowedDevices propagates cancellation instead of treating it as a skipped device", async () => {
+  resetAllowedDevicesCache();
   const neverCalled = new AbortController();
   neverCalled.abort(new Error("already-cancelled"));
   let spawned = 0;
@@ -164,6 +178,7 @@ test("resolveAllowedDevices propagates cancellation instead of treating it as a 
 });
 
 test("resolveAllowedDevices swallows a throwing diagnostic sink and still reports the skip", async () => {
+  resetAllowedDevicesCache();
   const result = await resolveAllowedDevices({
     devices: ["kvm"],
     wslPath: "wsl.exe",
@@ -176,6 +191,7 @@ test("resolveAllowedDevices swallows a throwing diagnostic sink and still report
   assert.deepEqual(result.granted, []);
   assert.equal(result.skipped[0]?.reason, "missing");
 
+  resetAllowedDevicesCache();
   const probeFailed = await resolveAllowedDevices({
     devices: ["kvm"],
     wslPath: "wsl.exe",
@@ -189,4 +205,60 @@ test("resolveAllowedDevices swallows a throwing diagnostic sink and still report
   });
   assert.deepEqual(probeFailed.granted, []);
   assert.equal(probeFailed.skipped[0]?.reason, "probe-failed");
+});
+
+test("resolveAllowedDevices caches successful probes per (wslPath, distro, devices), skips repeat diagnostics, and never caches failures", async () => {
+  resetAllowedDevicesCache();
+  let calls = 0;
+  /** @type {string[]} */
+  const diagnostics = [];
+  const first = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => {
+      calls += 1;
+      return "/dev/kvm|missing\n";
+    },
+    onDiagnostic: (message) => diagnostics.push(message),
+  });
+  const second = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => {
+      calls += 1;
+      return "/dev/kvm|character-device\n";
+    },
+    onDiagnostic: (message) => diagnostics.push(message),
+  });
+  assert.equal(calls, 1, "cache hit reuses the distro probe within TTL");
+  assert.deepEqual(first.skipped.map((s) => s.reason), ["missing"]);
+  assert.deepEqual(second.skipped.map((s) => s.reason), ["missing"]);
+  assert.equal(diagnostics.length, 1, "cache hit does not spam duplicate skip warnings");
+
+  resetAllowedDevicesCache();
+  let retryCalls = 0;
+  const failed = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => {
+      retryCalls += 1;
+      throw new Error("transient failure");
+    },
+  });
+  const recovered = await resolveAllowedDevices({
+    devices: ["kvm"],
+    wslPath: "wsl.exe",
+    distro: "ubuntu",
+    run: async () => {
+      retryCalls += 1;
+      return "/dev/kvm|character-device\n";
+    },
+  });
+  assert.equal(retryCalls, 2, "failed probes are never cached");
+  assert.deepEqual(failed.skipped.map((s) => s.reason), ["probe-failed"]);
+  assert.deepEqual(recovered.granted, ["kvm"]);
+  resetAllowedDevicesCache();
 });

@@ -63,6 +63,7 @@ import {
   filterDiscoveredDistros,
 } from "../lib/environment-wsl-config.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { resetAllowedDevicesCache } from "../lib/allowed-devices.js";
 import { policyText } from "../lib/cwd-prompt.js";
 
 /** A no-op progress reporter for the host open contract. */
@@ -1419,6 +1420,30 @@ check("environment-wsl-config activates without execHosts and registers once the
     rmSync(dir, { recursive: true, force: true });
   }
 
+  // Passing allowDevices: ["kvm"] exposes it on wslEnvironmentPolicy and updates policyText.
+  const kvmCtx = new Context();
+  const kvmDir = mkdtempSync(join(tmpdir(), "dsh-env-cfg-kvm-"));
+  try {
+    const fakeWsl = join(kvmDir, "fake-wsl.mjs");
+    writeFileSync(fakeWsl, 'process.stdout.write("alpine\\n");\n');
+    kvmCtx.plugin(ExecHostRegistry);
+    kvmCtx.plugin(environmentWslConfigPlugin, { wslPath: fakeWsl, allowDevices: ["kvm"] });
+    await new Promise((r) => setTimeout(r, 30));
+    const kvmPolicy = /** @type {{ confined?: boolean, sandboxMode?: string, allowDevices?: string[] } | undefined} */ (kvmCtx.get("wslEnvironmentPolicy"));
+    assert.equal(kvmPolicy?.confined, true);
+    assert.deepEqual(kvmPolicy?.allowDevices, ["kvm"]);
+    const kvmText = policyText({ mode: "danger-full-access", workspaceRoot: "/home/u/repo" }, "/home/u/repo", "/home/u/repo", {
+      confined: kvmPolicy?.confined,
+      mode: kvmPolicy?.sandboxMode,
+      allowDevices: kvmPolicy?.allowDevices,
+    });
+    assert.match(kvmText, /\/dev\/kvm is passed through/u);
+    assert.doesNotMatch(kvmText, /hiding \/dev\/kvm/u);
+  } finally {
+    await kvmCtx.fiber.dispose();
+    rmSync(kvmDir, { recursive: true, force: true });
+  }
+
   // Opening outer sandboxMode to danger-full-access aligns wslEnvironmentPolicy and policyText.
   const openCtx = new Context();
   const openDir = mkdtempSync(join(tmpdir(), "dsh-env-cfg-open-"));
@@ -1781,6 +1806,7 @@ check("allowDevices passes a verified KVM node into the outer daemon bwrap and s
       return asSpawned(new FakeChild());
     },
   };
+  resetAllowedDevicesCache();
   const opened = createWslEnvironmentTransport({
     ...base,
     allowDevices: /** @type {const} */ (["kvm"]),
@@ -1799,6 +1825,7 @@ check("allowDevices passes a verified KVM node into the outer daemon bwrap and s
   assert.ok(devAt > 0 && at > devAt, "the device bind follows `--dev /dev`");
 
   spawned.length = 0;
+  resetAllowedDevicesCache();
   /** @type {string[]} */
   const diagnostics = [];
   const missing = createWslEnvironmentTransport({
@@ -1812,6 +1839,7 @@ check("allowDevices passes a verified KVM node into the outer daemon bwrap and s
   assert.equal([...(spawned[0]?.args ?? [])].includes("--dev-bind"), false, "a missing node never reaches bwrap");
   assert.equal(diagnostics.length, 1);
   assert.match(diagnostics[0] ?? "", /allowDevices entry "kvm" skipped: \/dev\/kvm is missing/u);
+  resetAllowedDevicesCache();
 
   assert.throws(
     () => createWslEnvironmentTransport({ ...base, allowDevices: /** @type {any} */ (["/dev/kvm"]) }),

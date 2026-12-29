@@ -536,6 +536,17 @@ check("policyText describes outer daemon bwrap for Layer B danger-full-access se
   });
   assert.match(confinedReadOnly, /outer bwrap \(read-only\)/u);
 
+  const confinedKvm = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, {
+    confined: true,
+    mode: "workspace-write",
+    allowDevices: ["kvm"],
+  });
+  assert.match(confinedKvm, /\/dev\/kvm is passed through/u);
+  assert.doesNotMatch(confinedKvm, /hiding \/dev\/kvm/u);
+  assert.match(confinedKvm, /GPU devices/u);
+  assert.match(confinedKvm, /NoNewPrivs blocks sudo/u);
+  assert.match(confinedKvm, /enforcement is "partial"/u);
+
   const unconfined = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, { confined: false });
   assert.equal(unconfined, "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
 
@@ -581,6 +592,10 @@ check("apply reflects wslEnvironmentPolicy and execHosts confinement only for La
     hook({ agent: layerB.agent });
     const renderB = /** @type {() => string} */ (layerB.policy()?.text);
     assert.match(renderB(), /outer bwrap \(workspace-write\)/u);
+
+    envPolicy = { sandbox: true, sandboxMode: "workspace-write", confined: true, allowDevices: ["kvm"] };
+    assert.match(renderB(), /\/dev\/kvm is passed through/u);
+    assert.doesNotMatch(renderB(), /hiding \/dev\/kvm/u);
 
     envPolicy = { sandbox: true, sandboxMode: "danger-full-access", confined: false };
     assert.equal(renderB(), "Current DSH file policy: danger-full-access. No WSL file fence is applied.");

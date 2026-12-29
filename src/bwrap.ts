@@ -85,7 +85,9 @@ export function allowDevicePaths(devices: readonly string[] | undefined): string
   const seen = new Set<string>();
   const paths: string[] = [];
   for (const name of devices) {
-    const mapped = ALLOWED_DEVICE_PATHS[name as AllowedDeviceName];
+    const mapped = Object.hasOwn(ALLOWED_DEVICE_PATHS, name)
+      ? ALLOWED_DEVICE_PATHS[name as AllowedDeviceName]
+      : undefined;
     if (mapped === undefined) {
       throw new Error(`bwrap: unknown allowDevices entry ${JSON.stringify(name)}; expected one of ${ALLOWED_DEVICE_NAMES.join(", ")}`);
     }

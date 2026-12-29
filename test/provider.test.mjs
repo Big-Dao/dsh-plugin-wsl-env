@@ -31,6 +31,7 @@ import { WslShellExecutor, WslFileSystem } from "../lib/index.js";
 import { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import { resetDenyReadsCache } from "../lib/deny-reads.js";
 import { resetSocketIsolationCache } from "../lib/socket-isolation.js";
+import { resetAllowedDevicesCache } from "../lib/allowed-devices.js";
 import { newTally, runCheck, skip, skipNote } from "./skip.mjs";
 import shellEntry, { WslShellExecutor as ShellEntryNamed } from "../lib/shell.js";
 import fsEntry, { WslFileSystem as FsEntryNamed } from "../lib/fs.js";
@@ -267,10 +268,10 @@ const recordingLogger = () => {
 
 /**
  * An executor whose agent and confinement are fakes at the seam.
- * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], interopVisibility?: "visible" | "masked" | "disabled", viaAgent?: boolean, logger?: unknown, forwardEnv?: string[], remoteWorkspaceStore?: string }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the interop stance, whether commands go through the resident, a logger to install before the row constructs, the host names to forward and the remote-workspace placeholder store.
+ * @param {{ sandbox?: boolean, sessionSandbox?: boolean | "auto", distro?: string, writableRoots?: string[], additionalWritableRoots?: string[], socketIsolation?: "off" | "session-bus" | "strict", networkIsolation?: "inherit" | "none", denyReads?: string[], allowDevices?: Array<"kvm">, interopVisibility?: "visible" | "masked" | "disabled", viaAgent?: boolean, logger?: unknown, forwardEnv?: string[], remoteWorkspaceStore?: string }} [options] - the executor switches, distro mode, root grants, socket stance, network stance, the deny list, the device allowlist, the interop stance, whether commands go through the resident, a logger to install before the row constructs, the host names to forward and the remote-workspace placeholder store.
  * @returns {{ executor: WslShellExecutor, agent: ScriptedAgent, agentCalls: AgentFrame[], ctx: Context }} the executor, its scripted frame-runner, every frame it saw, and its context.
  */
-function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, interopVisibility, viaAgent = true, logger, forwardEnv, remoteWorkspaceStore } = {}) {
+function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO, writableRoots, additionalWritableRoots, socketIsolation, networkIsolation, denyReads, allowDevices, interopVisibility, viaAgent = true, logger, forwardEnv, remoteWorkspaceStore } = {}) {
   const policy = { mode: "workspace-write", workspaceRoot: WORKSPACE, ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }) };
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: policy.mode, resolve: () => policy });
@@ -286,6 +287,7 @@ function makeExecutor({ sandbox = true, sessionSandbox = false, distro = DISTRO,
     ...(socketIsolation === undefined ? {} : { socketIsolation }),
     ...(networkIsolation === undefined ? {} : { networkIsolation }),
     ...(denyReads === undefined ? {} : { denyReads }),
+    ...(allowDevices === undefined ? {} : { allowDevices }),
     ...(interopVisibility === undefined ? {} : { interopVisibility }),
     ...(forwardEnv === undefined ? {} : { forwardEnv }),
     ...(remoteWorkspaceStore === undefined ? {} : { remoteWorkspaceStore }),
@@ -3726,6 +3728,114 @@ check("networkIsolation=none forwards unshareNet identically on resident, sessio
   scoped.sessionRuntimeFor(scopedPolicy, resolved, DISTRO, [], [], false, { dirs: [], files: [] }, true);
   assert.equal((spawns[0]?.argvPrefix ?? []).includes("--unshare-net"), true, "session runtime includes --unshare-net when unshareNet is true");
   await scoped.disposeSessionRuntimes();
+});
+
+check("allowDevices=[kvm] forwards --dev-bind identically across resident, session-runtime, and one-shot paths with probe caching", async () => {
+  resetAllowedDevicesCache();
+  let probeCalls = 0;
+  /** @type {string[]} */
+  const warnings = [];
+  const { executor, agentCalls } = makeExecutor({
+    allowDevices: ["kvm"],
+    sessionSandbox: false,
+    logger: { warn: (/** @type {string} */ msg) => warnings.push(msg), debug: () => {} },
+  });
+  executor.allowDevicesProbe = async () => {
+    probeCalls += 1;
+    return "/dev/kvm|character-device\n";
+  };
+  /** @type {Array<readonly string[] | undefined>} */
+  const residentDevices = [];
+  const fakeCore = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { allowDevices?: readonly string[] }) => Promise<unknown> }} */ (/** @type {unknown} */ (executor.sandbox));
+  const realConfine = fakeCore.confine.bind(fakeCore);
+  fakeCore.confine = async (argv, policy, options) => {
+    residentDevices.push(options?.allowDevices);
+    return realConfine(argv, policy, options);
+  };
+
+  await executor.execute(spec({ command: "echo kvm1", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  await executor.execute(spec({ command: "echo kvm2", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  assert.equal(probeCalls, 1, "two consecutive confined commands share one cached device probe");
+  assert.deepEqual(residentDevices, [["kvm"], ["kvm"]]);
+  assert.equal(agentCalls.length, 2);
+
+  // danger-full-access skips both probe and confinement.
+  await executor.execute(spec({ command: "echo open", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "danger-full-access", workspaceRoot: WORKSPACE } }));
+  assert.equal(probeCalls, 1);
+  assert.equal(residentDevices.length, 2);
+
+  // One-shot path forwards the same allowDevices list to sandbox.confine.
+  const { executor: oneShotExec } = makeExecutor({ allowDevices: ["kvm"], viaAgent: false });
+  oneShotExec.allowDevicesProbe = async () => {
+    probeCalls += 1;
+    return "/dev/kvm|character-device\n";
+  };
+  /** @type {Array<readonly string[] | undefined>} */
+  const oneShotDevices = [];
+  const oneShotCore = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { allowDevices?: readonly string[] }) => Promise<unknown> }} */ (/** @type {unknown} */ (oneShotExec.sandbox));
+  const realOneShotConfine = oneShotCore.confine.bind(oneShotCore);
+  oneShotCore.confine = async (argv, policy, options) => {
+    oneShotDevices.push(options?.allowDevices);
+    return realOneShotConfine(argv, policy, options);
+  };
+  /** @type {readonly string[]} */
+  let capturedArgv = [];
+  spawnView(oneShotExec).executeArgv = async (_resolved, argvBuilder) => {
+    capturedArgv = await argvBuilder(new AbortController().signal);
+    return /** @type {ShellExecution} */ (/** @type {unknown} */ ({
+      result: async () => ({ exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 5, stdout: { text: "", lossy: false, truncated: false }, stderr: { text: "", lossy: false, truncated: false } }),
+    }));
+  };
+  await oneShotExec.execute(spec({ command: "echo one-shot-kvm", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  assert.deepEqual(oneShotDevices, [["kvm"]], "one-shot confined command passes allowDevices: [kvm]");
+  assert.equal(capturedArgv.includes("/usr/bin/bwrap"), true);
+  assert.equal(probeCalls, 1, "one-shot reuses the same cached device probe");
+
+  // Session runtime isolates allowDevices into its own key and passes --dev-bind /dev/kvm /dev/kvm.
+  const { executor: scoped } = makeExecutor({ allowDevices: ["kvm"], sessionSandbox: true });
+  /** @type {Array<{ argvPrefix: string[] }>} */
+  const spawns = [];
+  scoped.sessionRuntimes = new SessionRuntimes({
+    spawnAgent: (options) => {
+      spawns.push(options);
+      return /** @type {WslAgent} */ (/** @type {unknown} */ ({ close: async () => {} }));
+    },
+    stopScope: () => {},
+  });
+  const resolved = /** @type {Parameters<WslShellExecutor["sessionRuntimeFor"]>[1]} */ (/** @type {unknown} */ ({ workdir: WORKSPACE }));
+  const scopedPolicy = { mode: "workspace-write", workspaceRoot: WORKSPACE, sessionId: "session-kvm" };
+  scoped.sessionRuntimeFor(scopedPolicy, resolved, DISTRO, [], [], false, { dirs: [], files: [] }, false, ["kvm"]);
+  scoped.sessionRuntimeFor(scopedPolicy, resolved, DISTRO, [], [], false, { dirs: [], files: [] }, false, []);
+  assert.equal(spawns.length, 2, "allowDevices opt-in derives a distinct session runtime");
+  const rtAt = (spawns[0]?.argvPrefix ?? []).indexOf("--dev-bind");
+  assert.ok(rtAt > 0, "session runtime includes --dev-bind");
+  assert.deepEqual((spawns[0]?.argvPrefix ?? []).slice(rtAt, rtAt + 3), ["--dev-bind", "/dev/kvm", "/dev/kvm"]);
+  assert.equal((spawns[1]?.argvPrefix ?? []).includes("--dev-bind"), false);
+  await scoped.disposeSessionRuntimes();
+
+  // Missing /dev/kvm skips --dev-bind with a warning and lets the command run.
+  resetAllowedDevicesCache();
+  /** @type {string[]} */
+  const missingWarnings = [];
+  const { executor: missingExec } = makeExecutor({
+    allowDevices: ["kvm"],
+    sessionSandbox: false,
+    logger: { warn: (/** @type {string} */ msg) => missingWarnings.push(msg), debug: () => {} },
+  });
+  missingExec.allowDevicesProbe = async () => "/dev/kvm|missing\n";
+  /** @type {Array<readonly string[] | undefined>} */
+  const missingDevices = [];
+  const missingCore = /** @type {{ confine: (argv: string[], policy: { mode: string, workspaceRoot: string }, options?: { allowDevices?: readonly string[] }) => Promise<unknown> }} */ (/** @type {unknown} */ (missingExec.sandbox));
+  const realMissingConfine = missingCore.confine.bind(missingCore);
+  missingCore.confine = async (argv, policy, options) => {
+    missingDevices.push(options?.allowDevices);
+    return realMissingConfine(argv, policy, options);
+  };
+  await missingExec.execute(spec({ command: "echo no-kvm", workdir: WORKSPACE, timeoutMs: 5000, sandboxPolicy: { mode: "workspace-write", workspaceRoot: WORKSPACE } }));
+  assert.deepEqual(missingDevices, [[]]);
+  assert.equal(missingWarnings.length, 1);
+  assert.match(missingWarnings[0] ?? "", /allowDevices entry "kvm" skipped/u);
+  resetAllowedDevicesCache();
 });
 
 for (const [name, fn] of checks) await runCheck(name, fn, tally);

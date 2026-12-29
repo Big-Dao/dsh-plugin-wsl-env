@@ -201,6 +201,8 @@ export interface OuterDaemonConfinement {
     readonly confined?: boolean;
     /** Outer daemon bwrap mode (`"workspace-write"` or `"read-only"`). */
     readonly mode?: string;
+    /** Allowlisted device names passed through the outer daemon profile. */
+    readonly allowDevices?: readonly string[];
 }
 /**
  * The POSIX-only replacement for the host's `sandbox:policy` context. It keeps

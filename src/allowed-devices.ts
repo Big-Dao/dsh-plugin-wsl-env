@@ -98,7 +98,22 @@ const ALLOW_DEVICES_CHECK_SCRIPT = [
  * @returns host argv running the check script with the mapped paths.
  */
 export function allowDevicesCheckArgv(wslPath: string, distro: string, devices: readonly AllowedDeviceName[]): string[] {
-  return [wslPath, "-d", distro, "--exec", "sh", "-c", ALLOW_DEVICES_CHECK_SCRIPT, "wsl-allow-devices", ...allowDevicePaths(devices)];
+  return [wslPath, ...(distro.length > 0 ? ["-d", distro] : []), "--exec", "sh", "-c", ALLOW_DEVICES_CHECK_SCRIPT, "wsl-allow-devices", ...allowDevicePaths(devices)];
+}
+
+/**
+ * How long verified device-node facts stay fresh. Keeps Layer A bursts from
+ * spawning a `wsl.exe` probe on every command while still noticing a node that
+ * appears or disappears later; a failed probe is never cached.
+ */
+export const ALLOWED_DEVICES_TTL_MS = 60_000;
+
+/** Successful probe results, keyed by `(wslPath, distro, devices)`. */
+const statesCache = new Map<string, { at: number; pending: Promise<Map<string, string>> }>();
+
+/** Test hook: forget the remembered device-node facts. */
+export function resetAllowedDevicesCache(): void {
+  statesCache.clear();
 }
 
 /**
@@ -152,11 +167,26 @@ export async function resolveAllowedDevices(options: {
   };
   const run = options.run ?? ((argv: string[]) => runCapture(argv));
   const argv = allowDevicesCheckArgv(options.wslPath, options.distro, devices);
+  const key = `${options.wslPath}\u0000${options.distro}\u0000${devices.join("\u0000")}`;
+  const now = Date.now();
+  const cached = statesCache.get(key);
+  let fromCache = false;
+  let entry: { at: number; pending: Promise<Map<string, string>> };
+  if (cached === undefined || now - cached.at >= ALLOWED_DEVICES_TTL_MS) {
+    const pending = run(argv).then((output) => parseAllowedDeviceStates(output));
+    entry = { at: now, pending };
+    statesCache.set(key, entry);
+    pending.catch(() => {
+      if (statesCache.get(key) === entry) statesCache.delete(key);
+    });
+  } else {
+    fromCache = true;
+    entry = cached;
+  }
   let states: Map<string, string>;
   try {
-    const output = await raceProbeAbort(run(argv), options.signal);
+    states = await raceProbeAbort(entry.pending, options.signal);
     options.signal?.throwIfAborted();
-    states = parseAllowedDeviceStates(output);
   } catch (error) {
     // Cancellation is not a probe verdict: propagate it instead of turning
     // it into a skipped-device diagnostic and letting the caller continue.
@@ -187,14 +217,16 @@ export async function resolveAllowedDevices(options: {
     for (const { path, state } of bad) {
       const reason: AllowedDeviceSkipReason = state === "missing" || state === "symlink" || state === "not-character-device" ? state : "not-character-device";
       skipped.push({ device, path, reason });
-      const why = reason === "missing"
-        ? "is missing"
-        : reason === "symlink"
-          ? "is a symlink (only a physical character device is allowed)"
-          : "is not a character device";
-      report(
-        `dsh-plugin-wsl-env: allowDevices entry "${device}" skipped: ${path} ${why} in distro "${options.distro}"; the profile continues without it`,
-      );
+      if (!fromCache) {
+        const why = reason === "missing"
+          ? "is missing"
+          : reason === "symlink"
+            ? "is a symlink (only a physical character device is allowed)"
+            : "is not a character device";
+        report(
+          `dsh-plugin-wsl-env: allowDevices entry "${device}" skipped: ${path} ${why} in distro "${options.distro}"; the profile continues without it`,
+        );
+      }
     }
   }
   return { granted, skipped };

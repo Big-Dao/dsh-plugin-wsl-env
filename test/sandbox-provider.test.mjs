@@ -29,6 +29,7 @@ import { SandboxInvalidRootError, SandboxUnavailableError } from "@deepseek-ai/d
 import { WslSandboxProvider } from "../lib/index.js";
 import sandboxProviderRow from "../lib/sandbox-provider.js";
 import { sandboxSpawnRewrite } from "../lib/sandbox-route.js";
+import { resetAllowedDevicesCache } from "../lib/allowed-devices.js";
 import { exitCodeFor, newTally, runCheck, summaryLine } from "./skip.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "dsh-wsl-sandbox-provider-"));
@@ -261,6 +262,54 @@ check("Layer B placeholder confines bare wsl.exe shell launch while refusing hos
     () => provider.confine(["wsl.exe", "--exec", "id"], { mode: "workspace-write", workspaceRoot: placeholder }),
     (error) => error instanceof SandboxUnavailableError && error.code === "SANDBOX_UNAVAILABLE",
   );
+});
+
+check("sandbox-wsl passes through verified /dev/kvm and skips missing nodes with a warning", async () => {
+  resetAllowedDevicesCache();
+  const wslPath = join(dir, "wsl-kvm.mjs");
+  await writeFile(wslPath, [
+    "const args = process.argv.slice(2);",
+    "if (args.includes('wsl-allow-devices')) {",
+    "  process.stdout.write('/dev/kvm|character-device\\n');",
+    "}",
+  ].join("\n"));
+  const { provider } = await makeProvider({ wslPath, allowDevices: ["kvm"] });
+  for (const mode of /** @type {const} */ (["workspace-write", "read-only"])) {
+    const confined = await provider.confine(["/usr/bin/true"], { mode, workspaceRoot: UNC });
+    const at = confined.argv.indexOf("--dev-bind");
+    assert.ok(at > 0, `${mode} includes --dev-bind`);
+    assert.deepEqual(confined.argv.slice(at, at + 3), ["--dev-bind", "/dev/kvm", "/dev/kvm"]);
+    assert.equal(at, confined.argv.indexOf("/dev") + 1, "device bind follows --dev /dev");
+    if (mode === "read-only") {
+      const routed = sandboxSpawnRewrite({
+        argv: confined.argv,
+        cwd: UNC,
+        wslPath,
+        env: { GIT_INDEX_FILE: "C:\\Users\\you\\Temp\\idx\\index" },
+      });
+      assert.ok(routed);
+      assert.deepEqual(routed.binds, [], "read-only with /dev/kvm grants no scratch bind");
+    }
+  }
+
+  resetAllowedDevicesCache();
+  const missingWsl = join(dir, "wsl-kvm-missing.mjs");
+  await writeFile(missingWsl, [
+    "const args = process.argv.slice(2);",
+    "if (args.includes('wsl-allow-devices')) {",
+    "  process.stdout.write('/dev/kvm|missing\\n');",
+    "}",
+  ].join("\n"));
+  /** @type {string[]} */
+  const warnings = [];
+  const ctx = new Context();
+  ctx.logger = /** @type {typeof ctx.logger} */ (/** @type {unknown} */ ({ warn: (/** @type {string} */ msg) => warnings.push(msg), debug: () => {} }));
+  const missingProvider = new WslSandboxProvider(ctx, { ...DEFAULTS, wslPath: missingWsl, allowDevices: ["kvm"] });
+  const confined = await missingProvider.confine(["/usr/bin/true"], { mode: "workspace-write", workspaceRoot: UNC });
+  assert.equal(confined.argv.includes("--dev-bind"), false, "missing /dev/kvm is omitted");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? "", /allowDevices entry "kvm" skipped: \/dev\/kvm is missing/u);
+  resetAllowedDevicesCache();
 });
 
 try {

@@ -7,6 +7,173 @@ the archived engineering record (`docs/archive/engineering-record.zh.md`,
 in git history at `v0.44.0` and earlier); see the note at the top of the
 main changelog.
 
+## [0.43.0] - 2026-12-27
+
+This minor release adapts the plugin to DSH 0.4.0-alpha.2 (raising the peer and
+engines.dsh floor to >=0.4.0-alpha.2), aligns Layer B remote file display and
+Windows-path previews with explicit hostId addressing, and ships sandbox,
+agent, GUI and workspace-migration hardening fixes.
+
+### Changed
+
+- **DSH `0.4.0-alpha.2` compatibility line.** Dev pins, peer floors, and
+  `engines.dsh` move to `0.4.0-alpha.2` (vendor pins: Cordis `4.2.2-alpha.4`,
+  `cordis-plugin-include`/`loader` `1.2.2-alpha.4`, Schemastery
+  `3.20.2-alpha.4`). The `test/fixtures/` snapshot and manifest move to
+  `dsh-web-app@0.4.0-alpha.2` (`standard.patch.yml` is byte-identical to
+  `0.4.0-alpha.1`). All 15 newly reviewed upgrade guides are recorded in
+  `REVIEWED_UPGRADE_GUIDES`, and `auditWorkspaceFilesContract` (seam registry
+  row 15) checks the `WorkspaceLocation` / `?host=` contract.
+- **Layer B `windows-paths` defers to native POSIX previews on `0.4.0-alpha.2`.**
+  `src/windows-paths.ts` installs mapped-drive prompt guidance only for Layer A
+  (`isWslUnc(cwd)`) and suppresses it dynamically when
+  `workingDirectory.host(session)` carries a non-empty `id`
+  (`remoteWorkspaceStore` stays in `Config` for profile compatibility).
+  `client/windows-paths.js` skips fetching and rendering when
+  `workingDirectoryHost.id` is set or `cwd`/`localPath` is a placeholder.
+- **`remote-workspace-display` handles `WorkspaceLocation` and explicit `hostId`.**
+  `client/remote-workspace-display.js` preserves `localPath` on rewritten
+  `sessions.list` rows, bypasses `/resolve` and rewriting for non-empty
+  `target.hostId` and `?host=` resource URLs, wraps `search`, maps `readBytes`
+  `options.baseFile`, and unwraps `RemoteResult` / `WorkspaceFileWatchFrame`
+  envelopes. `client/index.js` (`wsl-env.openInVSCode`) reads `localPath` when
+  it is a placeholder so "Open in VS Code (WSL)" stays available on Layer B
+  sessions.
+- **`auto-preset` skips subagents during `consider()`.** Prevents attempting
+  to switch presets on forked/spawned child sessions that can inherit
+  `turn/start` (`subagent-fork-step`, PR #11034).
+- **`wsl_doctor` names every registered tool without a declared host under a
+  selected WSL host.** The `exec-host.tool-surface` warning used to list only
+  the seven built-in local-only tools, so a third-party plugin tool that
+  stopped working in Layer B left no diagnostic. It now reads the tool set for
+  the calling Agent (`tools.getAll(agent)`) and, after the built-ins, lists
+  every other registered tool that omits `ToolDefinition.host`, third-party or
+  built-in, with the remedies: switch the Session to the local host, use the
+  `preset-wsl` Layer A path, or declare `host` on a tool from a plugin you
+  maintain. The WSL execution-host prompt note tells the model not to call or
+  retry such tools. `docs/EXEC-HOST-TOOLS.md` now matches the bridged tools:
+  `present`, `document_render` and the persistent terminal tools work through
+  the WSL bridge, while `run_code` is refused by `run-code-guard`.
+- **An oversized output cap is clamped before it reaches an agent.**
+  `maxOutputBytes` is cut to 2 GiB on the host (`MAX_OUTPUT_BYTES`) and the
+  shell agent clamps it again on its side. A larger value used to break both
+  of the agent's comparisons on the cap — dash rejected the number and bash
+  overflowed it to a negative byte count — so the capture ceiling silently
+  stopped holding (#176 item 2). A ceiling with leading zeros is read as
+  decimal too, where it used to be taken as octal.
+- **A failing mapped-drive route is no longer retried forever.** The
+  Windows-path preview store retried a failing `/api/wsl-env/windows-paths`
+  route every 60 seconds for as long as one preview was on screen. It now
+  gives up after six failed requests in a row and stays quiet until the last
+  preview unmounts or something asks for a refresh (#173 item 5).
+- **`docs/API.md` and `docs/API.zh.md` document `/api/wsl-env/policy`**: the
+  `revision` a client must echo as `expectedRevision`, the 400 and 409
+  responses, the read-only cache probe, and the shape of each response.
+
+### Fixed
+
+- **The onboarding guide copies the narrow bubblewrap install.** The second
+  step of the WSL Environment panel's onboarding box told users to run, and
+  its copy button copied, `npx dsh-wsl-doctor --fix --install --yes`, which
+  also installs four more packages, enables linger and edits the Host's
+  `~/.gitconfig`. Both the guide and the copy button now use
+  `npx dsh-wsl-doctor --install-only --yes`, the same command the "Install
+  bubblewrap" button runs (#173 item 1).
+- **`SETENV` values reach the child byte-for-byte on the shell agent.** The
+  shell resident read each stored value with `$(cat …)`, which strips every
+  trailing newline, so `FOO="a\n\n"` reached a bash child as `a` while the
+  native agent delivered the bytes intact (#176 item 1). It now reads the
+  value behind a sentinel, and both agents agree.
+- **A cancelled native request no longer waits forever on its child.** After
+  the TERM→KILL grace the native agent blocked in a synchronous `wait()`;
+  a child stuck in an uninterruptible kernel wait (hung 9p/NFS) then held the
+  request thread, its `RequestGuard` and the lease watchdog open, so the
+  agent never expired (#176 item 3). It now polls `try_wait` for at most 30
+  seconds and otherwise reports the request as timed out and releases the
+  readers. The shipped `x86_64` and `aarch64` agents are rebuilt from this
+  source.
+- **`WslAgent.exec()` honours a `VAR=value cmd` word without `env`.** The
+  shell wrapper for an `=` in `argv[0]` was computed and then dropped
+  whenever `env` was empty, so the bare word went out as a program name and
+  failed with ENOENT (#176 item 4).
+- **`/wsl-doctor --distro <name>` validates the name like the tool does.** A
+  name beginning with `-` or carrying other characters passed straight to
+  the doctor CLI's argv on the command path (#176 item 5).
+- **The Cloud Desktop WSL Gate's Web UI probe follows the 0.4.0-alpha.1
+  workspace flow.** Two of its steps timed out once the Gate moved to DSH
+  0.4.0-alpha.1, which renamed the sidebar picker and moved remote workspaces
+  into the official execution-host flow. `picker-dialog` waited for a dialog
+  named "Select Workspace Directory"; the `directory.browser.web` copy is now
+  "Select folder" / "选择文件夹". `remote-workspace-flow` looked for this
+  plugin's own "Remote WSL (experimental)" page, which `client/index.js`
+  deliberately stops registering once the official bundle offers
+  `createWorkspace`; the probe now drives the sidebar's "Add a folder on
+  another machine" action, picks the WSL host, types the workspace path into
+  the folder browser's path editor, and confirms with "Open". The onboarding
+  dismisser treats every dialog of that flow (the host list, the connection
+  notice, the host-titled browser) as the probe's own and leaves it open;
+  it used to close them as first-run modals because they wear a "Close"
+  button too. When the connection fails, the probe now records the connect
+  dialog's log, where the Host's own error text is.
+- **The Cloud Desktop WSL Gate provisions the Electron runtime's shared
+  libraries.** Every Gate run since 2026-12-23 (from `5c11804c`) ended on the
+  WSL execution host failing to open: the shipped profile runs
+  `daemonRuntime: electron`, the downloaded Electron binary needs
+  `libnspr4.so` and its companions, and the Gate's minimal Ubuntu 24.04
+  carried none of them. The Gate had been green only because, before #172
+  item 6 (`59868357`), a missing library made the plugin install the whole
+  set as distro root with no opt-in; that repair is now gated behind
+  `autoInstallSystemLibs`, which defaults to false, so the Gate lost the
+  libraries it had been relying on. The Gate now installs the plugin's own
+  `ELECTRON_APT_PACKAGE_CHOICES` through the `provision-wsl` action's
+  `extra-packages` input, under their Ubuntu 24.04 names, next to the
+  `unzip` that was already there for the same reason; a test keeps the list
+  equal to the plugin's. The shipped defaults are unchanged: a real distro
+  without those libraries still gets the remedy text rather than a silent
+  root install.
+- **Ending a Session stops its runtime scope again.** The stop ran
+  `systemctl --user stop --collect <unit>.scope`, but `--collect` is an
+  option of `systemctl start` and `systemd-run`, not of `stop`: every
+  systemd answers it with "unrecognized option" and exit 1, so the scope
+  stayed `active` and whatever the Session left behind in it — a dev
+  server, a watcher — outlived the Session. The stop is deliberately
+  best-effort and swallows every outcome, so nothing reported it. The flag
+  came in with `793b8b3b` (2026-12-23) on the theory that a stopped scope
+  whose job failed lingers in the failed list; a scope does not linger,
+  because its unit unloads with its last process whatever that process's
+  exit status. Both the stop and the stale-scope sweep now issue a plain
+  `systemctl --user stop`. Verified on WSL with `test/probe/native-session.mjs`:
+  with the flag, 2 of its 10 checks fail (the scope stays `active`, the
+  background process survives); without it, all 10 pass.
+- **Hardened GUI preset-consent guards and policy-card persistence (#177).**
+  Strengthened consent checks and improved policy-card save/error handling so
+  failed policy reads or writes surface clearly instead of silently dropping
+  state (`a03f7022`).
+- **Removed `workspace-write` false refusals (#178).** Aligned sandbox grants,
+  path routing and subprocess confinement so legitimate writes inside
+  `workspace-write` sessions are no longer rejected spuriously (`0cf98c7b`).
+- **Closed remaining release, doctor, coverage-gate and remote-git edge gaps
+  (#179).** Tightened edge handling in `scripts/coverage-gate.mjs`,
+  `scripts/doctor/fixes.mjs`, `scripts/profile-preset.mjs` and
+  `src/remote-git.ts` (`b9691d79`).
+- **Aligned resident shell and native agent edge semantics (#180).** Synced
+  protocol and error-handling edge cases between `agent/wsl-agent.sh` and
+  `agent/native/crate/src/main.rs`, and refreshed reproducible `x86_64` and
+  `aarch64` native agent binaries (`53a7e54e`, `c6370210`).
+- **Restored missing Layer B migration placeholders.** Existing migration
+  records whose placeholder directories were deleted are recreated
+  automatically so migrated workspaces stay usable (`1d715395`).
+- **Kept the shell resident agent reachable in masked sessions.** Adjusted
+  `bwrap` mounts and session-runtime wiring so masked (`maskWindowsDrive` /
+  `denyReads`) session runtimes retain access to the shell agent (`ae925dcc`).
+
+### Not fixed
+
+- **The shell agent's reader killer leaves a one-second orphan.** After a
+  request that finishes at once, `run_capture` kills the killer subshell but
+  not the `sleep` it has already forked (#176 item 5). Harmless in effect
+  and left for a follow-up; a test for it is in place and skipped.
+
 ## [0.42.0] - 2026-12-25
 
 This minor release makes Layer B the default WSL mode and migrates eligible

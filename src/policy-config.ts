@@ -37,6 +37,7 @@ import {
   derivePosture,
   sameWritableRootsByDistro,
   type AgentBackendMode,
+  type ExecHostSandboxMode,
   type InteropVisibilityMode,
   type NetworkIsolationMode,
   type PolicyPathPreset,
@@ -59,6 +60,7 @@ export {
 };
 export type {
   AgentBackendMode,
+  ExecHostSandboxMode,
   InteropVisibilityMode,
   NetworkIsolationMode,
   PolicyPathPreset,
@@ -105,6 +107,7 @@ const INTEROP_MODES = new Set<InteropVisibilityMode>(["visible", "masked", "disa
 const NETWORK_MODES = new Set<NetworkIsolationMode>(["inherit", "none"]);
 const SESSION_SANDBOX_MODES = new Set<SessionSandboxMode>(["auto", "true", "false"]);
 const AGENT_BACKEND_MODES = new Set<AgentBackendMode>(["auto", "native", "shell"]);
+const EXEC_HOST_SANDBOX_MODES = new Set<ExecHostSandboxMode>(["workspace-write", "read-only", "danger-full-access"]);
 
 /** Input failed schema, path, or conflict validation (HTTP 400). */
 export class PolicyValidationError extends Error {
@@ -304,6 +307,13 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
     throw new PolicyValidationError(`Invalid agentBackend "${String(agentBackend)}"`);
   }
 
+  const execHostSandboxMode = record.execHostSandboxMode === undefined
+    ? DEFAULT_POLICY.execHostSandboxMode
+    : record.execHostSandboxMode;
+  if (typeof execHostSandboxMode !== "string" || !EXEC_HOST_SANDBOX_MODES.has(execHostSandboxMode as ExecHostSandboxMode)) {
+    throw new PolicyValidationError(`Invalid execHostSandboxMode "${String(execHostSandboxMode)}"`);
+  }
+
   const writableRoots = normalizeWritableRoots(record.writableRoots);
   const writableRootsByDistro = normalizeWritableRootsByDistro(record.writableRootsByDistro);
   const denyReads = normalizeDenyReads(record.denyReads);
@@ -341,6 +351,7 @@ export function validatePolicyInput(raw: unknown): WslPolicyState {
     distro,
     sessionSandbox: sessionSandbox as SessionSandboxMode,
     agentBackend: agentBackend as AgentBackendMode,
+    execHostSandboxMode: execHostSandboxMode as ExecHostSandboxMode,
     writableRoots,
     writableRootsByDistro,
     denyReads,
@@ -743,6 +754,13 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
   const sandboxInterop = sandboxRow !== undefined ? (rowString(sandboxRow, "interopVisibility") ?? DEFAULT_POLICY.interopVisibility) : undefined;
 
   const envSession = envRow !== undefined ? rowString(envRow, "sessionSandbox") : undefined;
+  const envSandbox = envRow !== undefined ? rowValue(envRow, "sandbox") : undefined;
+  const envSandboxModeRaw = envRow !== undefined ? rowString(envRow, "sandboxMode") : undefined;
+  const execHostSandboxMode: ExecHostSandboxMode = envSandbox === false
+    ? "danger-full-access"
+    : envSandboxModeRaw !== undefined && EXEC_HOST_SANDBOX_MODES.has(envSandboxModeRaw as ExecHostSandboxMode)
+      ? (envSandboxModeRaw as ExecHostSandboxMode)
+      : DEFAULT_POLICY.execHostSandboxMode;
   const envRoots = envRow !== undefined ? (rowList(envRow, "writableRoots") ?? []) : undefined;
   const envRootsByDistro = envRow !== undefined ? rowRootsByDistro(envRow) : undefined;
   const envDeny = envRow !== undefined ? (rowList(envRow, "denyReads") ?? []) : undefined;
@@ -855,6 +873,7 @@ export function inspectPolicyFromPatch(shippedSource: string, existingPatchText:
     distro: shellDistro,
     sessionSandbox,
     agentBackend,
+    execHostSandboxMode,
     writableRoots: shellRoots,
     writableRootsByDistro: shellByDistro,
     denyReads: shellDeny,
@@ -1118,8 +1137,16 @@ export function mergePolicyIntoPatch(shippedSource: string, existingPatchText: s
   const networkIsolationOverride = policy.networkIsolation !== DEFAULT_POLICY.networkIsolation
     ? policy.networkIsolation
     : undefined;
+  const execHostSandboxModeOverride = policy.execHostSandboxMode !== DEFAULT_POLICY.execHostSandboxMode
+    ? policy.execHostSandboxMode
+    : undefined;
+  const existingEnvSandbox = rowValue(findTopLevelRow(doc, "environment-wsl-config"), "sandbox");
   applyTopLevelPolicy(doc, seq, "environment-wsl-config", [
     { key: "sessionSandbox", value: sessionSandboxOverride },
+    { key: "sandboxMode", value: execHostSandboxModeOverride },
+    ...(existingEnvSandbox === false && policy.execHostSandboxMode !== "danger-full-access"
+      ? [{ key: "sandbox", value: undefined }]
+      : []),
     { key: "writableRoots", value: writableRoots },
     { key: "writableRootsByDistro", value: writableRootsByDistro },
     { key: "denyReads", value: denyReads },

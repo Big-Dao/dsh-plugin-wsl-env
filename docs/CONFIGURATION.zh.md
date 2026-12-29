@@ -121,6 +121,31 @@ bwrap / session-sandbox 启动前检查。
 marker 指定的远端 POSIX 路径。
 `wsl-open-in-app` 读取同名键，把远程占位路径映射为对应的 Remote-WSL 编辑器 URI。
 
+#### `environment-wsl-config` / `environment-wsl`
+
+Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版）与 `environment-wsl`（显式单发行版）共享下表字段。手工在 profile `cordis.patch.yml` 覆盖 `environment-wsl-config` 时须保留 `daemonRuntime: electron`（Cordis 对单行 `config` 整块替换，不深度合并）；**设置 → WSL 环境** 策略卡会自动同步 8 个共享策略键及外层 `sandboxMode` 并保留该默认值。
+
+| 键 | 默认 / shipped 值 | 说明 |
+|---|---|---|
+| `sandbox` | `true`（shipped） | 是否用外层 `bwrap` 包装守护进程；设为 `false` 与 `sandboxMode: danger-full-access` 等价，且禁用 `bwrap` 缺失 fail-closed。 |
+| `sandboxMode` | `workspace-write`（shipped） | 外层守护进程 `bwrap` 档位：`workspace-write`、`read-only` 或 `danger-full-access`。设为 `danger-full-access` 时关闭外层 `bwrap`（允许 `danger-full-access` 会话访问 `/dev/kvm`、`sudo` 及 `$HOME` 外路径），普通受限会话仍受上游内层 `bwrap` 约束，但仅外层生效的加固不再作用于 Layer B，且 `doctor` 报 `environment.unconfined`。 |
+| `sessionSandbox` | `auto`（shipped） | 守护进程持久 systemd user scope 策略：`auto`、`true` 或 `false`。 |
+| `daemonRuntime` | 宿主判定；shipped 为 `electron` | 守护进程运行时：`electron`（与 Desktop Electron V8 匹配）或 `node`。手工覆盖时须显式保留 `electron`。 |
+| `writableRoots` | `[]` | 外层 `bwrap` 与 `execHosts.define()` 额外授权的可写目录（与 `wsl-shell` / `wsl-fs` / `sandbox-wsl` 同步）。 |
+| `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
+| `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |
+| `denyReads` | `[]` | 在外层 `bwrap` 中遮蔽的发行版敏感路径（仅外层开启时作用于 Layer B）。 |
+| `socketIsolation` | `off` | 外层 `bwrap` 的 socket 遮蔽档位：`off`、`session-bus` 或 `strict`（仅外层开启时作用于 Layer B）。 |
+| `interopVisibility` | 未设置；有效默认值为 `visible` | 外层 `bwrap` 的 WSL 互操作可见性：`visible`、`masked` 或 `disabled`（仅外层开启时作用于 Layer B）。 |
+| `networkIsolation` | `inherit` | 外层 `bwrap` 网络命名空间策略：`inherit` 或 `none`（仅外层开启时作用于 Layer B）。 |
+| `bootstrapNode` | `true`（shipped） | 缺失兼容 Node 时自动安装上游固定 Node 24.22.3。 |
+| `bootstrapRipgrep` | `true`（shipped） | 缺失兼容 `rg`（>= 14.0.0）时自动安装上游固定 `@vscode/ripgrep` 1.18.0。 |
+| `ripgrepPath` | `''` | 显式发行版内 `rg` 路径或命令名；留空自动探测。 |
+| `include` | `[]` | 仅 `environment-wsl-config`：可选的发行版白名单；为空表示纳入全部已发现发行版。 |
+| `exclude` | `["docker-desktop", "docker-desktop-data"]` | 仅 `environment-wsl-config`：跳过的发行版列表。 |
+| `pollIntervalMs` | `0` | 仅 `environment-wsl-config`：后台周期刷新间隔（毫秒）；`0` 表示仅挂载时发现一次。 |
+| `killGraceMs` | `2000` | 关闭守护进程时在调用方 `killGraceMs` 之外附加的 `SIGKILL` 宽限（毫秒）。 |
+
 在下表中，**shipped** 表示该值在随包行中被显式设置。
 其他值是 schema 默认值。省略的键使用 schema 默认值。
 
@@ -677,6 +702,8 @@ profile 不使用会话 runtime 时，设置 `sessionSandbox: false`。
 无论开关如何，该行都报告 `sandboxMode: undefined`。当所有表面都选择
 退出——三行均为 `sandbox: false` 且 `sessionSandbox: false`——doctor
 仍会以**警告**点名无约束状态并跳过围栏冒烟；该选择退出永不阻断裁决。
+
+在默认 Layer B 下，`environment-wsl-config` 另有一层包住共享守护进程的外层 `bwrap`（默认 `sandboxMode: workspace-write`）。即使单个会话切到 `danger-full-access`，外层 `bwrap` 仍会屏蔽 `/dev/kvm` 与 GPU 设备节点、以 `NoNewPrivs` 阻断 `sudo` 并让 `$HOME` 外目录保持只读。如需在 Layer B 中放开外层，请在 **设置 → WSL 环境** 策略卡调整「Layer B 守护进程外层沙箱」，或在 `cordis.patch.yml` 中按 [`environment-wsl-config`](#environment-wsl-config--environment-wsl) 小节设置 `sandboxMode: danger-full-access`（须保留 `daemonRuntime: electron`）；关闭外层后，普通受限会话仍受上游守护进程内层 `bwrap` 保护，但外层独有加固项（`denyReads`、`socketIsolation`、`interopVisibility` 遮蔽、`networkIsolation` 隔离）不再作用于 Layer B，`doctor` 会提示 `environment.unconfined`。
 
 ### 消息语言
 

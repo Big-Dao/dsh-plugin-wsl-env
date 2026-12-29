@@ -20,6 +20,8 @@ export type NetworkIsolationMode = "inherit" | "none";
 export type SessionSandboxMode = "auto" | "true" | "false";
 /** Resident execution backend mode on `wsl-shell`. */
 export type AgentBackendMode = "auto" | "native" | "shell";
+/** Outer `bwrap` sandbox mode on `environment-wsl-config` (Layer B daemon). */
+export type ExecHostSandboxMode = "workspace-write" | "read-only" | "danger-full-access";
 /** Derived security posture summary for UI cards. */
 export type PolicyPosture = "standard" | "balanced" | "strict" | "custom";
 /** Normalized security and writable-cache policy managed by the WSL panel. */
@@ -30,6 +32,8 @@ export interface WslPolicyState {
     sessionSandbox: SessionSandboxMode;
     /** Session-runtime agent backend mode on `wsl-shell`. */
     agentBackend: AgentBackendMode;
+    /** Outer `bwrap` sandbox mode on `environment-wsl-config` (Layer B daemon). */
+    execHostSandboxMode: ExecHostSandboxMode;
     /** Distro directories granted read-write access under `workspace-write`. */
     writableRoots: string[];
     /**

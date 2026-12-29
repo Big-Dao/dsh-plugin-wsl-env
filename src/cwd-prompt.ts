@@ -49,6 +49,7 @@
  */
 
 import z from "@deepseek-ai/schemastery";
+import { isConfinedWslHandle } from "./environment-watch.js";
 import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
@@ -297,6 +298,14 @@ export function posixPath(value: string | undefined): string | undefined {
   return isPosixAbsolute(value) ? value : undefined;
 }
 
+/** Outer daemon `bwrap` state for a Layer B WSL execution-host session. */
+export interface OuterDaemonConfinement {
+  /** Whether this session targets a Layer B WSL execution host whose daemon is wrapped by an outer bwrap. */
+  readonly confined?: boolean;
+  /** Outer daemon bwrap mode (`"workspace-write"` or `"read-only"`). */
+  readonly mode?: string;
+}
+
 /**
  * The POSIX-only replacement for the host's `sandbox:policy` context. It keeps
  * the host's mode and root (resolved through `ctx.sandboxPolicy`) but never
@@ -306,9 +315,15 @@ export function posixPath(value: string | undefined): string | undefined {
  * @param policy - the host policy resolution, when the service is available.
  * @param cwd - the session's workspace, used when the policy root is not POSIX.
  * @param hostCwd - the selected execution host's directory, when one is selected.
+ * @param outerDaemon - outer Layer B daemon confinement state, when applicable.
  * @returns the model-facing policy text.
  */
-export function policyText(policy: { mode?: string, workspaceRoot?: string, additionalWritableRoots?: readonly string[] } | undefined, cwd: string, hostCwd?: string): string {
+export function policyText(
+  policy: { mode?: string, workspaceRoot?: string, additionalWritableRoots?: readonly string[] } | undefined,
+  cwd: string,
+  hostCwd?: string,
+  outerDaemon?: OuterDaemonConfinement,
+): string {
   const mode = policy?.mode ?? "unknown";
   const workspace = posixPath(hostCwd) ?? posixPath(policy?.workspaceRoot) ?? posixPath(cwd);
   const roots = (policy?.additionalWritableRoots ?? [])
@@ -316,6 +331,13 @@ export function policyText(policy: { mode?: string, workspaceRoot?: string, addi
     .filter((root): root is string => root !== undefined);
   const parts = [`Current DSH file policy: ${mode}.`];
   if (mode === "danger-full-access") {
+    if (outerDaemon?.confined === true) {
+      const outerMode = outerDaemon.mode ?? "workspace-write";
+      parts.push(
+        `No per-session file fence is applied, but the WSL execution-host daemon still runs inside an outer bwrap (${outerMode}): /dev is minimal (hiding /dev/kvm and GPU device nodes), NoNewPrivs blocks sudo, and paths outside $HOME, temp areas, and writableRoots remain read-only. ${PARTIAL_NOTE}`,
+      );
+      return parts.join(" ");
+    }
     parts.push("No WSL file fence is applied.");
     return parts.join(" ");
   }
@@ -431,6 +453,51 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
       });
       return { ...policy, workspaceRoot, additionalWritableRoots: roots };
     };
+    const readService = (serviceName: string): unknown => {
+      try {
+        const rootValue = ctx.get?.(serviceName);
+        if (rootValue !== undefined && rootValue !== null) return rootValue;
+      } catch {
+        // An undeclared root service falls back to the agent scope.
+      }
+      try {
+        const agentValue = agentCtx.get?.(serviceName);
+        if (agentValue !== undefined && agentValue !== null) return agentValue;
+      } catch {
+        // Absent service degrades to undefined.
+      }
+      return undefined;
+    };
+    const readOuterDaemonConfinement = (): OuterDaemonConfinement | undefined => {
+      let hostId: string | undefined;
+      try {
+        const rawHostId = workingDirectory?.host?.(agent.session)?.id;
+        if (typeof rawHostId === "string" && rawHostId.length > 0) hostId = rawHostId;
+      } catch {
+        hostId = undefined;
+      }
+      const isLayerB = currentRemoteCwd() !== undefined
+        || (hostId !== undefined ? hostId.startsWith("wsl-") : effectivePreset(agent) === "wsl-exec-host");
+      if (!isLayerB) return undefined;
+      const envPolicy = readService("wslEnvironmentPolicy");
+      if (envPolicy !== undefined && envPolicy !== null && typeof envPolicy === "object") {
+        const snapshot = envPolicy as { sandbox?: unknown; sandboxMode?: unknown; confined?: unknown };
+        const confined = typeof snapshot.confined === "boolean"
+          ? snapshot.confined
+          : (snapshot.sandbox !== false && snapshot.sandboxMode !== "danger-full-access");
+        return {
+          confined,
+          mode: typeof snapshot.sandboxMode === "string" ? snapshot.sandboxMode : "workspace-write",
+        };
+      }
+      if (hostId !== undefined && hostId.startsWith("wsl-")) {
+        const execHosts = readService("execHosts");
+        if (execHosts !== undefined && execHosts !== null && typeof execHosts === "object" && isConfinedWslHandle(execHosts, hostId)) {
+          return { confined: true };
+        }
+      }
+      return undefined;
+    };
     try {
       agentCtx.inject(["systemPrompt"], (scope) => {
         const systemPrompt = scope.systemPrompt;
@@ -459,7 +526,12 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           interpolate: false,
           text: () => {
             const liveRemote = currentRemoteCwd();
-            return policyText(liveRemote === undefined ? resolvePolicy() : resolveRemotePolicy(), liveRemote ?? cwd, hostCwd() ?? liveRemote);
+            return policyText(
+              liveRemote === undefined ? resolvePolicy() : resolveRemotePolicy(),
+              liveRemote ?? cwd,
+              hostCwd() ?? liveRemote,
+              readOuterDaemonConfinement(),
+            );
           },
         });
         // The host source value is a Windows/app.asar path in this deployment.

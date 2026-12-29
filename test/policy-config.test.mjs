@@ -60,6 +60,7 @@ test("validatePolicyInput normalizes valid input and deduplicates lists", () => 
     distro: "Ubuntu-24.04",
     sessionSandbox: "true",
     agentBackend: "native",
+    execHostSandboxMode: "workspace-write",
     writableRoots: ["~/.npm", "/opt/cache"],
     writableRootsByDistro: {},
     denyReads: ["~/.ssh", "/etc/secret"],
@@ -217,6 +218,7 @@ test("mergePolicyIntoPatch preserves non-WSL rows and non-policy keys across all
     distro: "Debian",
     sessionSandbox: "true",
     agentBackend: "native",
+    execHostSandboxMode: "workspace-write",
     writableRoots: ["~/.npm", "~/.cache"],
     writableRootsByDistro: {},
     denyReads: ["~/.ssh"],
@@ -965,4 +967,64 @@ test("saving a policy drops the retired maskWindowsDrive key from a managed row"
   const merged = mergePolicyIntoPatch(SHIPPED, legacy, { distro: "Ubuntu" });
   assert.doesNotMatch(merged, /maskWindowsDrive/);
   assert.deepEqual(inspectPolicyFromPatch(SHIPPED, merged).drifts, []);
+});
+
+test("execHostSandboxMode validates, persists only on environment-wsl-config, heals sandbox: false, and guards !!js", async () => {
+  const { parseDocument, isMap, isSeq } = await import("yaml");
+
+  assert.throws(() => validatePolicyInput({ execHostSandboxMode: "bogus" }), PolicyValidationError);
+
+  for (const mode of /** @type {const} */ (["danger-full-access", "read-only"])) {
+    const merged = mergePolicyIntoPatch(SHIPPED, "", { execHostSandboxMode: mode });
+    const inspected = inspectPolicyFromPatch(SHIPPED, merged);
+    assert.equal(inspected.policy.execHostSandboxMode, mode);
+    assert.deepEqual(inspected.drifts, []);
+    const doc = parseDocument(merged);
+    const items = isSeq(doc.contents) ? doc.contents.items : [];
+    const envRow = items.find((item) => isMap(item) && String(item.get("id")) === "environment-wsl-config");
+    assert.ok(isMap(envRow));
+    const cfg = envRow.get("config", true);
+    assert.ok(isMap(cfg));
+    assert.equal(cfg.get("daemonRuntime"), "electron");
+    assert.equal(cfg.get("sandboxMode"), mode);
+    assert.equal(items.some((item) => isMap(item) && String(item.get("id")) === "preset-wsl"), false);
+    assert.equal(removePolicyFromPatch(SHIPPED, merged), "");
+  }
+
+  // Manual sandbox: false surfaces as danger-full-access and is removed when switching back or resetting.
+  const manualOff = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    daemonRuntime: electron",
+    "    sandbox: false",
+    "",
+  ].join("\n");
+  assert.equal(inspectPolicyFromPatch(SHIPPED, manualOff).policy.execHostSandboxMode, "danger-full-access");
+  const reenabled = mergePolicyIntoPatch(SHIPPED, manualOff, { execHostSandboxMode: "workspace-write" });
+  assert.equal(reenabled, "");
+  assert.equal(removePolicyFromPatch(SHIPPED, manualOff), "");
+
+  // Explicit sandbox: true stays untouched when saving workspace-write or danger-full-access.
+  const explicitOn = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    daemonRuntime: electron",
+    "    sandbox: true",
+    "",
+  ].join("\n");
+  const keptTrue = mergePolicyIntoPatch(SHIPPED, explicitOn, { execHostSandboxMode: "danger-full-access" });
+  assert.match(keptTrue, /sandbox: true/);
+  assert.match(keptTrue, /sandboxMode: danger-full-access/);
+
+  // A !!js-tagged sandboxMode refuses overwrite.
+  const taggedMode = [
+    "- id: environment-wsl-config",
+    "  config:",
+    "    sandboxMode: !!js process.env.DSH_ENV_SANDBOX_MODE",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => mergePolicyIntoPatch(SHIPPED, taggedMode, { execHostSandboxMode: "danger-full-access" }),
+    (error) => error instanceof PolicyTaggedKeyError && /environment-wsl-config\.sandboxMode.*!!js/u.test(error.message),
+  );
 });

@@ -588,6 +588,11 @@
     "policy.agentBackend.auto": "auto (prefer native)",
     "policy.agentBackend.native": "native (Rust daemon)",
     "policy.agentBackend.shell": "shell (POSIX script)",
+    "policy.execHostSandboxLabel": "Layer B daemon outer sandbox",
+    "policy.execHostSandbox.workspace-write": "workspace-write (default, bwrap wraps daemon)",
+    "policy.execHostSandbox.read-only": "read-only (outer daemon root read-only)",
+    "policy.execHostSandbox.danger-full-access": "danger-full-access (no outer bwrap; allows /dev/kvm & sudo)",
+    "policy.execHostSandboxDangerWarn": "Disables the outer bwrap around the Layer B WSL daemon so danger-full-access sessions can reach /dev/kvm, /dev/dxg, sudo, and paths outside $HOME. workspace-write and read-only sessions still run inside the upstream daemon's inner bwrap, but outer-only hardening (denyReads, socketIsolation, interopVisibility: masked, networkIsolation: none) no longer applies to Layer B and doctor reports environment.unconfined.",
     "policy.socketLabel": "Socket isolation",
     "policy.socket.off": "off",
     "policy.socket.session-bus": "session-bus",
@@ -626,6 +631,7 @@
     "policy.save": "Save & sync policy",
     "policy.saving": "Saving…",
     "policy.saveTopLevelConfirm": "The profile {file} contains user-authored top-level rows ({rows}). Saving policy will keep these rows, but they may be outside the preset policy model. Confirm save?",
+    "policy.saveDangerOuterConfirm": "Disable the Layer B WSL daemon's outer bwrap in {file}? Outer-only hardening (denyReads, socketIsolation, masked interop, networkIsolation) will stop applying to Layer B after restart. Confirm save?",
     "policy.confirmSave": "Confirm save",
     "policy.reset": "Reset defaults",
     "policy.resetConfirm": "Reset WSL sandbox and cache overrides to defaults in {file}?",
@@ -1100,6 +1106,11 @@
     "policy.agentBackend.auto": "auto（优先 native）",
     "policy.agentBackend.native": "native（Rust 驻留进程）",
     "policy.agentBackend.shell": "shell（POSIX 脚本）",
+    "policy.execHostSandboxLabel": "Layer B 守护进程外层沙箱",
+    "policy.execHostSandbox.workspace-write": "workspace-write（默认，bwrap 包装守护进程）",
+    "policy.execHostSandbox.read-only": "read-only（守护进程外层只读）",
+    "policy.execHostSandbox.danger-full-access": "danger-full-access（关闭外层 bwrap；允许 /dev/kvm 与 sudo）",
+    "policy.execHostSandboxDangerWarn": "关闭 Layer B WSL 守护进程的外层 bwrap，使 danger-full-access 会话可访问 /dev/kvm、/dev/dxg、sudo 及 $HOME 外路径。workspace-write 与 read-only 会话仍受上游守护进程内层 bwrap 约束，但仅靠外层生效的加固项（denyReads、socketIsolation、interopVisibility: masked、networkIsolation: none）不再作用于 Layer B，且 doctor 会提示 environment.unconfined。",
     "policy.socketLabel": "套接字隔离",
     "policy.socket.off": "off",
     "policy.socket.session-bus": "session-bus",
@@ -1138,6 +1149,7 @@
     "policy.save": "保存并同步配置",
     "policy.saving": "保存中…",
     "policy.saveTopLevelConfirm": "配置文件 {file} 包含用户手写的顶层行（{rows}）。保存策略会保留这些行，但它们可能不受预设策略模型管理。确认保存？",
+    "policy.saveDangerOuterConfirm": "确认在 {file} 中关闭 Layer B WSL 守护进程的外层 bwrap？重启后，仅靠外层生效的加固项（denyReads、socketIsolation、interop 遮蔽、networkIsolation）将不再作用于 Layer B。确认保存？",
     "policy.confirmSave": "确认保存",
     "policy.reset": "恢复默认",
     "policy.resetConfirm": "确认将 {file} 中的 WSL 沙箱与缓存策略恢复为默认值？",
@@ -2870,6 +2882,7 @@
     distro: "",
     sessionSandbox: "auto",
     agentBackend: "auto",
+    execHostSandboxMode: "workspace-write",
     writableRoots: [],
     writableRootsByDistro: Object.freeze({}),
     denyReads: [],
@@ -2916,6 +2929,7 @@
       distro: typeof policy?.distro === "string" ? policy.distro : DEFAULT_POLICY.distro,
       sessionSandbox: policy?.sessionSandbox ?? DEFAULT_POLICY.sessionSandbox,
       agentBackend: policy?.agentBackend ?? DEFAULT_POLICY.agentBackend,
+      execHostSandboxMode: policy?.execHostSandboxMode ?? DEFAULT_POLICY.execHostSandboxMode,
       writableRoots: Array.isArray(policy?.writableRoots) ? [...policy.writableRoots] : [],
       writableRootsByDistro: Object.fromEntries(Object.entries(policy?.writableRootsByDistro ?? {}).map(([name, values]) => [name, Array.isArray(values) ? [...values] : []])),
       denyReads: Array.isArray(policy?.denyReads) ? [...policy.denyReads] : [],
@@ -2955,7 +2969,7 @@
 
   // client/policy-card.js
   function samePolicy(a, b) {
-    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
+    return a.distro === b.distro && a.sessionSandbox === b.sessionSandbox && a.agentBackend === b.agentBackend && a.execHostSandboxMode === b.execHostSandboxMode && a.socketIsolation === b.socketIsolation && a.interopVisibility === b.interopVisibility && a.networkIsolation === b.networkIsolation && a.writableRoots.length === b.writableRoots.length && a.writableRoots.every((v, i) => v === b.writableRoots[i]) && sameWritableRootsByDistro(a.writableRootsByDistro ?? {}, b.writableRootsByDistro ?? {}) && a.denyReads.length === b.denyReads.length && a.denyReads.every((v, i) => v === b.denyReads[i]);
   }
   function togglePresetPaths(list2, paths) {
     const present = paths.every((p) => list2.includes(p));
@@ -3202,6 +3216,8 @@
       const currentPosture = derivePosture(draft);
       const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
       const dirty = !samePolicy(draft, saved) || needsSync;
+      const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
+      const openingOuterSandbox = draft.execHostSandboxMode === "danger-full-access" && saved.execHostSandboxMode !== "danger-full-access";
       const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
       const denyWeak = draft.denyReads.length > 0 && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
       const scopePaths = scope === "all" ? draft.writableRoots : draft.writableRootsByDistro[scope] ?? draft.writableRoots;
@@ -3261,8 +3277,7 @@
         }
       };
       const savePolicy = async () => {
-        const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
-        if (destructiveRows.length > 0 && !confirmSave) {
+        if ((destructiveRows.length > 0 || openingOuterSandbox) && !confirmSave) {
           setConfirmSave(true);
           setConfirmReset(false);
           setNotice(null);
@@ -3631,8 +3646,32 @@
                   },
                   ["auto", "native", "shell"].map((v) => option(v, t(`policy.agentBackend.${v}`)))
                 )
+              ),
+              h(
+                "label",
+                { style: styles.policyChips },
+                h("span", { style: styles.hint }, t("policy.execHostSandboxLabel")),
+                h(
+                  "select",
+                  {
+                    "aria-label": t("policy.execHostSandboxLabel"),
+                    value: draft.execHostSandboxMode,
+                    disabled,
+                    style: styles.policySelect,
+                    onChange: (event) => {
+                      const next = (
+                        /** @type {ExecHostSandboxMode} */
+                        event.target?.value ?? "workspace-write"
+                      );
+                      if (next !== "danger-full-access" && destructiveRows.length === 0) setConfirmSave(false);
+                      setDraft((prev) => ({ ...prev, execHostSandboxMode: next }));
+                    }
+                  },
+                  ["workspace-write", "read-only", "danger-full-access"].map((v) => option(v, t(`policy.execHostSandbox.${v}`)))
+                )
               )
-            )
+            ),
+            draft.execHostSandboxMode === "danger-full-access" ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.execHostSandboxDangerWarn")) : null
           ),
           h(PathPresetSection, {
             heading: t("policy.cachesLabel"),
@@ -3689,7 +3728,14 @@
           ) : confirmSave ? h(
             "div",
             { style: styles.confirmBar },
-            h("span", null, t("policy.saveTopLevelConfirm", { file: patchPath, rows: nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs").join(", ") })),
+            h(
+              "span",
+              null,
+              [
+                destructiveRows.length > 0 ? t("policy.saveTopLevelConfirm", { file: patchPath, rows: destructiveRows.join(", ") }) : "",
+                openingOuterSandbox ? t("policy.saveDangerOuterConfirm", { file: patchPath }) : ""
+              ].filter(Boolean).join(" ")
+            ),
             h(Btn, {
               label: t("policy.confirmSave"),
               small: true,

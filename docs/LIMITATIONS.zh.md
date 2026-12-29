@@ -194,13 +194,12 @@
   授权目录里的可执行内容可被后续构建使用，这是收窄沙箱，不是关闭它，
   `enforcement` 仍是 `partial`。条目必须是已存在的物理目录；已被工作区、
   `/tmp`、`/dev/shm` 覆盖或嵌套在另一条授权内的条目不绑定。
-- **受限命令里看不到 GPU 设备** —— profile 用 bwrap 的 `--dev /dev` 只给基础设备节点
+- **受限命令与默认 Layer B 外层守护进程内看不到 `/dev/kvm` 与 GPU 设备** —— profile 用 bwrap 的 `--dev /dev` 只给基础设备节点
   （2026-12-19 本机实测 14 项：`null`、`zero`、`full`、`random`、`urandom`、`tty`、
-  `pts`/`ptmx`、`shm` 与标准流），发行版里承载 GPU 的 `/dev/dxg` 与 `/dev/dri`
-  （发行版有它时）不在其中：CUDA 一类的计算、依赖这些节点的硬件视频编解码，在受限
-  命令（`workspace-write`/`read-only`）里找不到设备，在用户自己打开的终端里正常。
-  本版没有授予设备节点的配置（`writableRoots` 只接受目录）；GPU 步骤先放在用户
-  自己打开的终端里跑。
+  `pts`/`ptmx`、`shm` 与标准流），发行版里承载硬件虚拟化（如 Android 模拟器）的 `/dev/kvm` 以及承载 GPU 的 `/dev/dxg` 与 `/dev/dri`
+  （发行版有它们时）不在其中：KVM 加速、CUDA 一类的计算、依赖这些节点的硬件视频编解码，在受限
+  命令（`workspace-write`/`read-only`）以及仍受 `environment-wsl-config` 外层 `bwrap` 包装的默认 Layer B `danger-full-access` 会话里找不到设备，在用户自己打开的终端里正常。
+  本版没有按设备节点透传的配置（`writableRoots` 只接受目录）；Layer A 下可在 `danger-full-access` 会话访问这些设备，Layer B 下需先在 **设置 → WSL 环境** 策略卡或 `cordis.patch.yml` 中将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（详见下方 Layer B 双层 `bwrap` 说明），或将相关步骤放在用户自己打开的终端里跑。
 - **消息本地化按设计仅覆盖特定范围**：预检判定、`bwrap` 修复提示、发行版/工作目录错误以及 Web 客户端界面文案（通过 `client/catalogs.js`）均跟随应用语言设置（[CONFIGURATION.zh.md](CONFIGURATION.zh.md#消息语言)）。`fs-decisions` 中的 `FS_*` 拒绝文案与 `fsio` 复刻保持英文原文（工具层依赖精确字符串匹配）。独立 `scripts/doctor.mjs` 跟随 Windows 区域设置，中文渲染中文、其余语言渲染英文（可通过 `--locale <tag>` / `DSH_WSL_DOCTOR_LOCALE` 覆盖）：固定框架来自自带词典，逐项检查的标题、依据与修复命令按 `locale/doctor/checks.json` 的成对模式匹配后渲染，对不上任何模式的条目保持英文。`--json` 只在给出 `--locale` 覆盖时按该语言渲染，否则语言无关。
 - 会话中途被删除的工作区目录会以 runner 错误失败；插件不会重建它。
   配置的 `cwd` 不存在时，报错会指明该目录。
@@ -547,9 +546,10 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     临时提升为 `host: "independent"`，并通过 `ToolsService.selectBaseRoot` 覆盖加载前
     已全局注册的 `timeline_*` 与 `terminal_*` / `user_terminal_*`；非 WSL `ssh-*`
     继续拒绝，上游原生声明 `host` 后自动退让；
-  - 侧栏安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键，插件在
+  - 设置页安全策略面板同步写入 `environment-wsl-config` 的全部 8 个共享键及外层 `sandboxMode`，插件在
     `execHosts.define()` 边界为 WSL 的 `workspace-write` 运行补回
     `additionalWritableRoots`（发行版工具链缓存与 linked worktree 共享 `.git`）；
+  - **Layer B 双层 `bwrap` 与 `danger-full-access` 的关系**：插件默认以 `environment-wsl-config` 的外层 `bwrap`（`sandboxMode: workspace-write`，绑定 `$HOME`）包装发行版共享守护进程，而上游 `daemon.js` 再按会话权限套内层 `bwrap`。因此即使会话切到 `danger-full-access`（跳过内层），默认外层仍会隐藏 `/dev/kvm` 与 GPU 节点、因 `NoNewPrivs: 1` 阻断 `sudo` 并使 `$HOME` 外目录保持只读。在 **设置 → WSL 环境** 策略卡或 `cordis.patch.yml` 中将 `environment-wsl-config` 设为 `sandboxMode: danger-full-access`（手改须保留 `daemonRuntime: electron`）可关闭外层 `bwrap`：`workspace-write` / `read-only` 会话仍受上游守护进程内层 `bwrap`、JS 文件围栏与注入的 `writableRoots` 保护，但仅靠外层生效的加固（`denyReads`、`socketIsolation`、`interopVisibility: masked`、`networkIsolation: none`、`readonlySubpaths`）不再作用于 Layer B，且 `doctor` 会持续提示 `environment.unconfined`。
   - 会话头「在 VS Code 中打开（WSL）」（`vscode-remote://wsl+...`）继续覆盖 Layer B
     占位工作区（从 `localPath` 取回占位路径）。自 `0.4.0-alpha.2` 起，Layer B 通过
     显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并

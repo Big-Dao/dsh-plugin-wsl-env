@@ -74,6 +74,7 @@ type ListedVersion = import("../lib/update-check.js").ListedVersion;
 type WslPolicyState = import("../lib/policy-config.js").WslPolicyState;
 type SessionSandboxMode = import("../lib/policy-config.js").SessionSandboxMode;
 type AgentBackendMode = import("../lib/policy-config.js").AgentBackendMode;
+type ExecHostSandboxMode = import("../lib/policy-config.js").ExecHostSandboxMode;
 type PolicyPosture = import("../lib/policy-config.js").PolicyPosture;
 type PolicyViewReply = import("../lib/policy-route.js").PolicyViewReply;
 type PolicySaveReply = import("../lib/policy-route.js").PolicySaveReply;

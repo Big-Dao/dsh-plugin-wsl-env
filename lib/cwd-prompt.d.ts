@@ -195,6 +195,13 @@ export declare function entryText(agent: AssembleRequestContext["agent"], workin
  * @returns the POSIX path, or undefined when no POSIX spelling is available.
  */
 export declare function posixPath(value: string | undefined): string | undefined;
+/** Outer daemon `bwrap` state for a Layer B WSL execution-host session. */
+export interface OuterDaemonConfinement {
+    /** Whether this session targets a Layer B WSL execution host whose daemon is wrapped by an outer bwrap. */
+    readonly confined?: boolean;
+    /** Outer daemon bwrap mode (`"workspace-write"` or `"read-only"`). */
+    readonly mode?: string;
+}
 /**
  * The POSIX-only replacement for the host's `sandbox:policy` context. It keeps
  * the host's mode and root (resolved through `ctx.sandboxPolicy`) but never
@@ -204,13 +211,14 @@ export declare function posixPath(value: string | undefined): string | undefined
  * @param policy - the host policy resolution, when the service is available.
  * @param cwd - the session's workspace, used when the policy root is not POSIX.
  * @param hostCwd - the selected execution host's directory, when one is selected.
+ * @param outerDaemon - outer Layer B daemon confinement state, when applicable.
  * @returns the model-facing policy text.
  */
 export declare function policyText(policy: {
     mode?: string;
     workspaceRoot?: string;
     additionalWritableRoots?: readonly string[];
-} | undefined, cwd: string, hostCwd?: string): string;
+} | undefined, cwd: string, hostCwd?: string, outerDaemon?: OuterDaemonConfinement): string;
 /**
  * Mount the rewrite.
  *

@@ -26,6 +26,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, entryText, policyText, posixPath, rewriteQuotedUnc } from "../lib/cwd-prompt.js";
+import { markConfinedWslEnvironment } from "../lib/environment-watch.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\you\\proj";
 const POSIX = "/home/you/proj";
@@ -513,6 +514,98 @@ check("a Layer B session tracks dynamic worktree moves in working-directory:curr
     liveHost = undefined;
     assert.equal(cwdEntry.text({ agent }), renderedCwdLine(wtRemote));
     assert.match(String(policyEntry.text({ agent })), /WSL workspace: "\/home\/you\/repo\/\.agents\/worktrees\/feat-1"/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+check("policyText describes outer daemon bwrap for Layer B danger-full-access sessions", () => {
+  const confinedDefault = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, {
+    confined: true,
+    mode: "workspace-write",
+  });
+  assert.match(confinedDefault, /Current DSH file policy: danger-full-access\./u);
+  assert.match(confinedDefault, /outer bwrap \(workspace-write\)/u);
+  assert.match(confinedDefault, /\/dev\/kvm/u);
+  assert.match(confinedDefault, /NoNewPrivs blocks sudo/u);
+  assert.match(confinedDefault, /enforcement is "partial"/u);
+
+  const confinedReadOnly = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, {
+    confined: true,
+    mode: "read-only",
+  });
+  assert.match(confinedReadOnly, /outer bwrap \(read-only\)/u);
+
+  const unconfined = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, { confined: false });
+  assert.equal(unconfined, "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
+
+  const plain = policyText({ mode: "danger-full-access", workspaceRoot: POSIX }, POSIX, POSIX, undefined);
+  assert.equal(plain, "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
+});
+
+check("apply reflects wslEnvironmentPolicy and execHosts confinement only for Layer B sessions", () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-cwd-outer-"));
+  const store = join(root, "store");
+  const id = "abcdef0123456789";
+  const placeholder = join(store, id, "repo");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, `${id}.json`), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/repo", directory: "repo" }));
+  try {
+    /** @type {Record<string, unknown> | undefined} */
+    let envPolicy = { sandbox: true, sandboxMode: "workspace-write", confined: true };
+    /** @type {object | undefined} */
+    let execHosts;
+    /** @type {Array<[string, unknown]>} */
+    const events = [];
+    const ctx = {
+      on: (/** @type {string} */ event, /** @type {unknown} */ listener) => {
+        events.push([event, listener]);
+        return () => true;
+      },
+      get: (/** @type {string} */ name) => {
+        if (name === "wslEnvironmentPolicy") return envPolicy;
+        if (name === "execHosts") return execHosts;
+        throw new Error(`undeclared service: ${name}`);
+      },
+      logger: { debug: () => {} },
+    };
+    apply(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
+    const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+
+    const layerB = fakeAgent(
+      placeholder,
+      { get: () => placeholder, host: () => ({ id: "wsl-ubuntu", cwd: "/home/u/repo" }) },
+      true,
+      { resolve: () => ({ mode: "danger-full-access", workspaceRoot: placeholder }) },
+    );
+    hook({ agent: layerB.agent });
+    const renderB = /** @type {() => string} */ (layerB.policy()?.text);
+    assert.match(renderB(), /outer bwrap \(workspace-write\)/u);
+
+    envPolicy = { sandbox: true, sandboxMode: "danger-full-access", confined: false };
+    assert.equal(renderB(), "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
+
+    // Without wslEnvironmentPolicy, fall back to execHosts confined handle mark.
+    envPolicy = undefined;
+    execHosts = { list: () => [{ handle: "wsl-ubuntu" }] };
+    const unmark = markConfinedWslEnvironment(execHosts, "wsl-ubuntu");
+    assert.match(renderB(), /outer bwrap \(workspace-write\)/u);
+    unmark();
+    assert.equal(renderB(), "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
+
+    // Layer A WSL UNC session stays unaffected even while wslEnvironmentPolicy is confined.
+    envPolicy = { sandbox: true, sandboxMode: "workspace-write", confined: true };
+    const layerA = fakeAgent(
+      UNC,
+      { get: () => UNC },
+      true,
+      { resolve: () => ({ mode: "danger-full-access", workspaceRoot: UNC }) },
+    );
+    hook({ agent: layerA.agent });
+    assert.equal(
+      /** @type {() => string} */ (layerA.policy()?.text)(),
+      "Current DSH file policy: danger-full-access. No WSL file fence is applied.",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

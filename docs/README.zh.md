@@ -97,7 +97,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 - **Windows 映射盘预览**：若 Windows 已把某个盘符（例如 `Z:`）映射到该发行版的根目录，插件会自动发现它，并在 WSL 会话中提示模型用映射盘写出可点击的文件链接；历史回复里尚未改写的 WSL 链接也会在正文下方列出对应的 `Z:\…` 路径，点击即通过右侧文档预览打开。没有映射时保持原有 WSL 链接，不影响使用。
 - **发行版内 GUI 终端**：点击 **New terminal** 直接在对应发行版与工作目录打开 Linux shell。
 - **本地开发服务感知**：模型可通过环境变量（`DSH_WSL_PORTS`）读取发行版监听端口并返回本地调试地址（依托 WSL 2 localhost 转发）。
-- **三档权限模型**：支持 `read-only`、`workspace-write`（默认）与 `danger-full-access`；仅最后一档关闭沙箱。
+- **三档权限模型**：支持 `read-only`、`workspace-write`（默认）与 `danger-full-access`。`danger-full-access` 会跳过会话级沙箱；但在默认 Layer B 下，共享 WSL 守护进程（`environment-wsl-config`）仍默认运行在外层 `bwrap`（`workspace-write`）内，如需放开 `/dev/kvm` 或 `sudo`，可在 **设置 → WSL 环境** 的策略卡中调整外层沙箱档位。
 - **会话模式标记与自动修复**：会话页头徽标、侧栏会话行、新建会话的工作区标记与当前会话 banner 显示模式及来源，**设置 → WSL 环境** 页面显示每个工作区的模式、迁移状态与会话类型计数。打开/解析会话时会按 cwd 自动修复不合法模式；判断依据是会话当前有效/记录的 preset（projection、`presetForSession`、header 或默认 preset），不只看 `standard` 旧会话。pre-WSL host 会话按 cwd 转到 A/B，不合法的 A/B 同样按 cwd 校正（A 在 Windows 本地或 B 占位、B 在 WSL UNC 或已批准路径等）。修复追加一次 `agent-preset/selected`，不重写 header（pre-WSL `standard` 保持 `standard`），会话 ID、标题与历史保留。已有合法 A/B 会话即使与工作区类型不匹配也不会被转换；A/B 不匹配会在会话头徽标与当前会话 banner 可见地显示，并在侧栏会话行的可访问标签/tooltip 中暴露。运行中 turn、目标缺失、自定义 preset 与 `repairLegacySessions: false` 时不自动改写；该开关也拒绝显式修复 POST。占位路径不带可识别后缀布局（`data\client-ui-exec-host\workspaces\<16-hex>\<name>`）的自定义 `remoteWorkspaceStore` 不在 B 占位识别契约内，详见 [LIMITATIONS.zh.md](LIMITATIONS.zh.md#layer-b-远程工作区)。
 - **默认 B 与已批准路径**：新 WSL 工作区默认仍为 Layer B；`windowsWorkspaces` 与 `wslWindowsWorkspaces` 批准的路径保留既有的 host/A 会话，但其中的显式 B 会话属于不合法模式，会被按路径修复（`windowsWorkspaces` → 宿主 preset，`wslWindowsWorkspaces` → A）。许可、回退与完整判定见 [MIGRATION.zh.md](MIGRATION.zh.md#layer-b-迁移) 与 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 - **诊断与可视化调优**：通过 **设置 → WSL 环境** 页面查看诊断详情与调整沙箱策略，详见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
@@ -132,7 +132,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 ## 配置
 
-推荐优先使用应用内 **设置 → WSL 环境** 页面中的**可视化策略编辑器**：无需手写 YAML，即可直接设置默认发行版、`sessionSandbox`、`agentBackend`、一键切换安全档位（`Standard` / `Balanced` / `Strict`）、自动探测并一键创建 `writableRoots` 工具链缓存目录，以及勾选 `denyReads` 敏感路径；面板会自动将改动安全同步至 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing` 与 `sandbox-wsl`。
+推荐优先使用应用内 **设置 → WSL 环境** 页面中的**可视化策略编辑器**：无需手写 YAML，即可直接设置默认发行版、`sessionSandbox`、`agentBackend`、Layer B 守护进程外层沙箱档位（`environment-wsl-config.sandboxMode`）、一键切换安全档位（`Standard` / `Balanced` / `Strict`）、自动探测并一键创建 `writableRoots` 工具链缓存目录，以及勾选 `denyReads` 敏感路径；面板会自动将改动安全同步至 `preset-wsl`（`wsl-shell` / `wsl-fs`）、`subprocess-wsl`、`fs-routing`、`sandbox-wsl` 与 `environment-wsl-config`。
 
 如需通过 CLI 或手工配置覆盖高级选项，设置位于 `$DSH_HOME/profiles/<name>/cordis.patch.yml`：
 - `wsl-shell` 与 `wsl-fs` 嵌套在 `preset-wsl` 内，无法仅凭 `id` 局部覆盖，须整块替换（使用 `npx dsh-wsl-preset` 生成完整覆盖块，见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)）。
@@ -164,7 +164,7 @@ wsl preset（每会话隔离）
 |---|---|
 | `read-only` | 可读取发行版文件（可通过 `denyReads` 屏蔽指定目录或文件）；除新挂载 `/dev` 外全部只读 |
 | `workspace-write` | 在 `read-only` 基础上允许写入当前工作区与显式授予的 `writableRoots` |
-| `danger-full-access` | 关闭沙箱隔离（需要人工审批提权） |
+| `danger-full-access` | 关闭会话级沙箱隔离（需要人工审批提权）。Layer A 下完全无沙箱；默认 Layer B 下仍受 `environment-wsl-config` 外层 `bwrap` 约束，除非在策略卡或配置中放开 |
 
 - **Fail-closed（失败关闭）**：缺少可用 `bubblewrap` 时，受限命令统一以 `SANDBOX_UNAVAILABLE` 拒绝，绝不静默降级为无沙箱运行；agent 中断返回 `FS_IO_ERROR`。
 - **诚实的隔离边界（`enforcement: partial`）**：只要发行版仍允许 WSL 互操作调用 `/mnt/c` 下的 Windows 可执行文件，Linux 侧沙箱就无法管辖宿主进程，因此插件始终诚实声明 `enforcement: partial`。

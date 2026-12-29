@@ -1705,6 +1705,34 @@ test("the browser panel policy card configures postures, detects caches, warns o
   }
 });
 
+test("the policy card warns and confirms before disabling the Layer B daemon outer sandbox", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: { distros: ["Ubuntu"], cached: [], running: [] },
+    });
+
+    await page.getByText("Sandbox & toolchain cache policy", { exact: true }).waitFor({ state: "visible" });
+    await page.getByLabel("Layer B daemon outer sandbox", { exact: true }).selectOption("danger-full-access");
+    await page.getByText(/Disables the outer bwrap around the Layer B WSL daemon/).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Save & sync policy", exact: true }).click();
+    await page.getByText(/Disable the Layer B WSL daemon's outer bwrap/).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Confirm save", exact: true }).click();
+    await page.getByText(/Saved to/).waitFor({ state: "visible" });
+
+    const saved = (await calls(page)).fetches
+      .filter((entry) => entry.url === "/api/wsl-env/policy" && entry.method === "POST")
+      .map((entry) => JSON.parse(entry.body))
+      .find((body) => body.action === undefined);
+    assert.equal(saved?.execHostSandboxMode, "danger-full-access");
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser creates a Layer B placeholder when a WSL folder is added through workspaces.create", async () => {
   const page = await open();
   try {

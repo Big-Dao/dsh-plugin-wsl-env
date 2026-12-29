@@ -150,6 +150,31 @@ root in model context instead of the Windows placeholder spelling.
 `wsl-open-in-app` reads the same key to map a remote placeholder path to its
 Remote-WSL editor URI.
 
+#### `environment-wsl-config` / `environment-wsl`
+
+Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `environment-wsl` (explicit single distro) share the keys below. When overriding `environment-wsl-config` manually in profile `cordis.patch.yml`, keep `daemonRuntime: electron` (Cordis replaces a row's `config` whole without deep merging); the **Settings → WSL Environment** Policy Card syncs the 8 shared policy keys plus the outer `sandboxMode` while preserving that default.
+
+| Key | Default / shipped | Description |
+|---|---|---|
+| `sandbox` | `true` (shipped) | Wrap the daemon inside an outer `bwrap`; setting `false` is equivalent to `sandboxMode: danger-full-access` and disables the missing-`bwrap` fail-closed check. |
+| `sandboxMode` | `workspace-write` (shipped) | Outer daemon `bwrap` mode: `workspace-write`, `read-only`, or `danger-full-access`. Setting `danger-full-access` removes the outer `bwrap` (allowing `danger-full-access` sessions to reach `/dev/kvm`, `sudo`, and paths outside `$HOME`); confined sessions still run inside the upstream inner `bwrap`, but outer-only hardening no longer applies to Layer B and `doctor` reports `environment.unconfined`. |
+| `sessionSandbox` | `auto` (shipped) | Persistent systemd user scope stance for the daemon: `auto`, `true`, or `false`. |
+| `daemonRuntime` | Host-detected; shipped `electron` | Daemon runtime: `electron` (matches Desktop Electron V8) or `node`. Keep `electron` explicitly when overriding manually. |
+| `writableRoots` | `[]` | Extra writable directories for the outer `bwrap` and `execHosts.define()` (synced with `wsl-shell` / `wsl-fs` / `sandbox-wsl`). |
+| `writableRootsByDistro` | `{}` | Per-distro overrides of `writableRoots` (an empty list grants nothing extra in that distro). |
+| `readonlySubpaths` | `[]` | Physical Linux subpaths inside the workspace or writable roots re-bound read-only with `--ro-bind` under `workspace-write`. |
+| `denyReads` | `[]` | Sensitive distro paths masked by the outer `bwrap` (applies to Layer B only while the outer layer is active). |
+| `socketIsolation` | `off` | Socket masking stance in the outer `bwrap`: `off`, `session-bus`, or `strict` (applies to Layer B only while the outer layer is active). |
+| `interopVisibility` | unset; effective default `visible` | WSL interop visibility in the outer `bwrap`: `visible`, `masked`, or `disabled` (applies to Layer B only while the outer layer is active). |
+| `networkIsolation` | `inherit` | Network namespace policy for the outer `bwrap`: `inherit` or `none` (applies to Layer B only while the outer layer is active). |
+| `bootstrapNode` | `true` (shipped) | Auto-install the upstream-pinned Node 24.22.3 when no compatible Node exists. |
+| `bootstrapRipgrep` | `true` (shipped) | Auto-install the upstream-pinned `@vscode/ripgrep` 1.18.0 when no compatible `rg` (>= 14.0.0) exists. |
+| `ripgrepPath` | `''` | Explicit in-distro `rg` path or command name; empty auto-probes. |
+| `include` | `[]` | `environment-wsl-config` only: optional distro allowlist; empty includes all discovered distros. |
+| `exclude` | `["docker-desktop", "docker-desktop-data"]` | `environment-wsl-config` only: distros skipped during discovery. |
+| `pollIntervalMs` | `0` | `environment-wsl-config` only: background refresh interval in ms; `0` discovers once on mount. |
+| `killGraceMs` | `2000` | Additional grace (ms) added to caller `killGraceMs` before `SIGKILL` on daemon shutdown. |
+
 In the tables below, **shipped** marks a value explicitly set in the bundled
 row. Other values are schema defaults. An omitted key uses the schema default.
 
@@ -972,6 +997,20 @@ every surface opts out — `sandbox: false` on all three rows *and*
 `sessionSandbox: false` — the doctor still reports it, as a **warning** that
 names the unconfined posture and skips the fence smoke; the opt-out never
 blocks the verdict.
+
+Under the default Layer B mode, `environment-wsl-config` adds an outer `bwrap`
+around the shared daemon (`sandboxMode: workspace-write` by default). Even when
+a single session switches to `danger-full-access`, that outer `bwrap` still
+hides `/dev/kvm` and GPU device nodes, blocks `sudo` via `NoNewPrivs`, and
+leaves paths outside `$HOME` read-only. To remove the outer layer in Layer B,
+change "Layer B daemon outer sandbox" in the **Settings → WSL Environment**
+Policy Card, or set `sandboxMode: danger-full-access` (keeping
+`daemonRuntime: electron`) in `cordis.patch.yml` as documented under
+[`environment-wsl-config`](#environment-wsl-config--environment-wsl). After
+removing the outer layer, confined sessions still run inside the upstream
+daemon's inner `bwrap`, but outer-only hardening (`denyReads`,
+`socketIsolation`, `interopVisibility` masking, and `networkIsolation`) no
+longer applies to Layer B and `doctor` reports `environment.unconfined`.
 
 ### Message language
 

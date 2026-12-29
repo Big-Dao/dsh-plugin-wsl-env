@@ -25,6 +25,7 @@ function samePolicy(a, b) {
   return a.distro === b.distro
     && a.sessionSandbox === b.sessionSandbox
     && a.agentBackend === b.agentBackend
+    && a.execHostSandboxMode === b.execHostSandboxMode
     && a.socketIsolation === b.socketIsolation
     && a.interopVisibility === b.interopVisibility
     && a.networkIsolation === b.networkIsolation
@@ -347,6 +348,9 @@ export function createPolicyCard(react, ui) {
     const currentPosture = derivePosture(draft);
     const needsSync = drifts.length > 0 || nestedRowIds.length > 0;
     const dirty = !samePolicy(draft, saved) || needsSync;
+    const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
+    const openingOuterSandbox = draft.execHostSandboxMode === "danger-full-access"
+      && saved.execHostSandboxMode !== "danger-full-access";
     const disabled = phase !== "ready" || !writable || saving || creatingDirs || detecting;
     const denyWeak = draft.denyReads.length > 0
       && (draft.socketIsolation !== "strict" || draft.interopVisibility !== "masked");
@@ -436,8 +440,7 @@ export function createPolicyCard(react, ui) {
     };
 
     const savePolicy = async () => {
-      const destructiveRows = nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs");
-      if (destructiveRows.length > 0 && !confirmSave) {
+      if ((destructiveRows.length > 0 || openingOuterSandbox) && !confirmSave) {
         setConfirmSave(true);
         setConfirmReset(false);
         setNotice(null);
@@ -810,7 +813,30 @@ export function createPolicyCard(react, ui) {
                     (["auto", "native", "shell"]).map((v) => option(v, t(`policy.agentBackend.${v}`))),
                   ),
                 ),
+                h(
+                  "label",
+                  { style: styles.policyChips },
+                  h("span", { style: styles.hint }, t("policy.execHostSandboxLabel")),
+                  h(
+                    "select",
+                    {
+                      "aria-label": t("policy.execHostSandboxLabel"),
+                      value: draft.execHostSandboxMode,
+                      disabled,
+                      style: styles.policySelect,
+                      onChange: (/** @type {{ target?: { value?: string } }} */ event) => {
+                        const next = /** @type {ExecHostSandboxMode} */ (event.target?.value ?? "workspace-write");
+                        if (next !== "danger-full-access" && destructiveRows.length === 0) setConfirmSave(false);
+                        setDraft((prev) => ({ ...prev, execHostSandboxMode: next }));
+                      },
+                    },
+                    (["workspace-write", "read-only", "danger-full-access"]).map((v) => option(v, t(`policy.execHostSandbox.${v}`))),
+                  ),
+                ),
               ),
+              draft.execHostSandboxMode === "danger-full-access"
+                ? h("div", { role: "note", style: styles.policyWarnBox }, t("policy.execHostSandboxDangerWarn"))
+                : null,
             ),
             h(PathPresetSection, {
               heading: t("policy.cachesLabel"),
@@ -862,7 +888,16 @@ export function createPolicyCard(react, ui) {
               ? h(
                 "div",
                 { style: styles.confirmBar },
-                h("span", null, t("policy.saveTopLevelConfirm", { file: patchPath, rows: nestedRowIds.filter((id) => id === "wsl-shell" || id === "wsl-fs").join(", ") })),
+                h(
+                  "span",
+                  null,
+                  [
+                    destructiveRows.length > 0
+                      ? t("policy.saveTopLevelConfirm", { file: patchPath, rows: destructiveRows.join(", ") })
+                      : "",
+                    openingOuterSandbox ? t("policy.saveDangerOuterConfirm", { file: patchPath }) : "",
+                  ].filter(Boolean).join(" "),
+                ),
                 h(Btn, {
                   label: t("policy.confirmSave"),
                   small: true,

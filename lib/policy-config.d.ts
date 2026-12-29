@@ -14,9 +14,9 @@
  *
  * @module dsh-plugin-wsl-env/policy-config
  */
-import { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, type AgentBackendMode, type InteropVisibilityMode, type NetworkIsolationMode, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type SessionSandboxMode, type SocketIsolationMode, type WslPolicyState } from "./policy-core.js";
+import { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, type AgentBackendMode, type ExecHostSandboxMode, type InteropVisibilityMode, type NetworkIsolationMode, type PolicyPathPreset, type PolicyPosture, type SecurityPosturePreset, type SessionSandboxMode, type SocketIsolationMode, type WslPolicyState } from "./policy-core.js";
 export { DEFAULT_POLICY, DENY_READS_PRESETS, SECURITY_POSTURES, TOOLCHAIN_CACHE_PRESETS, clonePolicy, derivePosture, };
-export type { AgentBackendMode, InteropVisibilityMode, NetworkIsolationMode, PolicyPathPreset, PolicyPosture, SecurityPosturePreset, SessionSandboxMode, SocketIsolationMode, WslPolicyState, };
+export type { AgentBackendMode, ExecHostSandboxMode, InteropVisibilityMode, NetworkIsolationMode, PolicyPathPreset, PolicyPosture, SecurityPosturePreset, SessionSandboxMode, SocketIsolationMode, WslPolicyState, };
 /** Result of reading the effective policy from a profile's `cordis.patch.yml`. */
 export interface PolicyInspection {
     readonly policy: WslPolicyState;

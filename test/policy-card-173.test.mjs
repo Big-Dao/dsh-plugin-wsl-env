@@ -21,6 +21,7 @@ const policyWithBase = (distro = "") => ({
   distro,
   sessionSandbox: "auto",
   agentBackend: "auto",
+  execHostSandboxMode: /** @type {const} */ ("workspace-write"),
   writableRoots: [],
   writableRootsByDistro: {},
   denyReads: [],
@@ -434,4 +435,70 @@ test("async load/save/mkdir/reset never setState after unmount", async () => {
       assert.equal(card.runtime.setStateCalls, before, "resetPolicy stays silent after unmount");
     });
   }
+});
+
+test("execHostSandboxMode warns and confirms when switching to danger-full-access", async () => {
+  /** @type {Array<Record<string, unknown>>} */
+  const posts = [];
+  /** @type {WslPolicyState} */
+  let policy = policyWithBase();
+  let revision = "rev-outer-1";
+  await withFetch(async (_url, init) => {
+    if (init?.method === "POST") {
+      const body = /** @type {Record<string, unknown>} */ (JSON.parse(String(init.body ?? "{}")));
+      posts.push(body);
+      policy = {
+        ...policyWithBase(typeof body.distro === "string" ? body.distro : ""),
+        execHostSandboxMode: /** @type {WslPolicyState["execHostSandboxMode"]} */ (body.execHostSandboxMode ?? "workspace-write"),
+      };
+      revision = `rev-outer-${posts.length + 1}`;
+      return jsonResponse({ ...viewReply(policy, revision, true), ok: true, restartHint: true });
+    }
+    return jsonResponse(viewReply(policy, revision, false));
+  }, async () => {
+    const card = mountPolicyCard({ distros: ["Ubuntu"] });
+    await card.settle();
+    const outerSelect = findSelect(card.tree(), "policy.execHostSandboxLabel");
+    assert.ok(outerSelect !== undefined);
+    assert.equal(outerSelect.props.value, "workspace-write");
+
+    change(outerSelect, "danger-full-access");
+    await card.settle();
+    assert.ok(
+      findAll(card.tree(), (el) => el.props.role === "note" && JSON.stringify(el.props.children).includes("policy.execHostSandboxDangerWarn")).length === 1,
+      "risk note is visible when danger-full-access is selected",
+    );
+
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 0, "first click asks for confirmation before saving");
+    const confirmText = JSON.stringify(findAll(card.tree(), (el) => el.type === "span"));
+    assert.ok(confirmText.includes("policy.saveDangerOuterConfirm"), "confirmation explains outer hardening trade-off");
+
+    click(findButton(card.tree(), "policy.confirmSave"));
+    await card.settle();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0]?.execHostSandboxMode, "danger-full-access");
+    assert.equal(posts[0]?.expectedRevision, "rev-outer-1");
+
+    // Subsequent edits while already danger-full-access do not re-prompt.
+    change(findSelect(card.tree(), "policy.distroLabel"), "Ubuntu");
+    await card.settle();
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 2);
+    assert.equal(posts[1]?.execHostSandboxMode, "danger-full-access");
+
+    // Switching back to workspace-write clears the warning and saves immediately.
+    change(findSelect(card.tree(), "policy.execHostSandboxLabel"), "workspace-write");
+    await card.settle();
+    assert.equal(
+      findAll(card.tree(), (el) => el.props.role === "note" && JSON.stringify(el.props.children).includes("policy.execHostSandboxDangerWarn")).length,
+      0,
+    );
+    click(findButton(card.tree(), "policy.save"));
+    await card.settle();
+    assert.equal(posts.length, 3);
+    assert.equal(posts[2]?.execHostSandboxMode, "workspace-write");
+  });
 });

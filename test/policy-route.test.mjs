@@ -154,6 +154,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
         distro: "Ubuntu",
         sessionSandbox: "false",
         agentBackend: "shell",
+        execHostSandboxMode: "danger-full-access",
         writableRoots: ["~/.npm"],
         denyReads: ["~/.ssh"],
         socketIsolation: "strict",
@@ -169,6 +170,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     assert.equal(savedBody.policy.distro, "Ubuntu");
     assert.equal(savedBody.policy.sessionSandbox, "false");
     assert.equal(savedBody.policy.agentBackend, "shell");
+    assert.equal(savedBody.policy.execHostSandboxMode, "danger-full-access");
     assert.deepEqual(savedBody.drifts, []);
     assert.match(savedBody.revision, /^[0-9a-f]{64}$/u);
     assert.notEqual(savedBody.revision, beforeSave);
@@ -179,6 +181,7 @@ test("createPolicyHandler validates POST writes, resets, oversized bodies, and J
     assert.match(onDisk, /networkIsolation: none/);
     assert.match(onDisk, /distro: Ubuntu/);
     assert.match(onDisk, /agentBackend: shell/);
+    assert.match(onDisk, /sandboxMode: danger-full-access/);
 
     const mkdirOk = await createPolicyHandler({
       patchPath,

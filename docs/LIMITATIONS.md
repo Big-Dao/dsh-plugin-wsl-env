@@ -357,16 +357,21 @@ the distro's:
   `partial`. Entries must be existing physical directories; entries already
   covered by the workspace, `/tmp` or `/dev/shm`, or nested inside another
   grant, are not bound.
-- **Confined commands do not see the GPU devices** — the profile's bwrap
+- **Confined commands and the default Layer B outer daemon do not see `/dev/kvm` or GPU devices** — the profile's bwrap
   `--dev /dev` supplies only the basic device nodes (14 on this machine,
   measured 2026-12-19: `null`, `zero`, `full`, `random`, `urandom`, `tty`,
-  `pts`/`ptmx`, `shm` and the standard streams), and the distro's GPU nodes —
-  `/dev/dxg`, and `/dev/dri` where the distro has one — are not among them:
-  CUDA-style compute and the hardware video codecs that open these nodes find
-  no device inside a confined command (`workspace-write`/`read-only`) and
+  `pts`/`ptmx`, `shm` and the standard streams), and neither the hardware-virtualization
+  node `/dev/kvm` (for example, Android emulators) nor the distro's GPU nodes —
+  `/dev/dxg`, and `/dev/dri` where the distro has one — are among them:
+  KVM acceleration, CUDA-style compute and the hardware video codecs that open these nodes find
+  no device inside a confined command (`workspace-write`/`read-only`) or in a default Layer B
+  `danger-full-access` session while `environment-wsl-config` keeps its outer `bwrap`, and
   work in a terminal the user opened. No setting grants device nodes in this
-  version (`writableRoots` takes directories only); run GPU steps in a
-  terminal you opened yourself for now.
+  version (`writableRoots` takes directories only); Layer A can reach them in a
+  `danger-full-access` session, while Layer B requires setting `environment-wsl-config`
+  to `sandboxMode: danger-full-access` in the **Settings → WSL Environment** Policy Card
+  or `cordis.patch.yml` (see the Layer B double-`bwrap` note below), or running those steps in a
+  terminal you opened yourself.
 - **Message localization is partial by design** — the preflight verdicts, `bwrap`
   remedies and distro/workdir errors follow the app's Language setting
   ([CONFIGURATION.md](CONFIGURATION.md#message-language)); the `FS_*` refusal texts
@@ -849,10 +854,25 @@ directories proceed.
     `timeline_*` and `terminal_*`/`user_terminal_*` registrations (non-WSL
     `ssh-*` stays denied, and the guard steps back automatically once upstream
     declares `host`);
-  - The sidebar policy card syncs all 8 shared keys to
+  - The Settings policy card syncs all 8 shared keys plus the outer `sandboxMode` to
     `environment-wsl-config`, and the `execHosts.define()` wrapper restores
     `additionalWritableRoots` (distro toolchain caches and linked-worktree
     shared `.git` dirs) for WSL `workspace-write` runs;
+  - **Layer B double-`bwrap` and `danger-full-access`**: the plugin wraps the
+    shared distro daemon in `environment-wsl-config`'s outer `bwrap`
+    (`sandboxMode: workspace-write`, binding `$HOME`) by default, and upstream
+    `daemon.js` adds an inner `bwrap` per session policy. Even when a session
+    selects `danger-full-access` (skipping the inner layer), the default outer
+    layer still hides `/dev/kvm` and GPU nodes, blocks `sudo` via
+    `NoNewPrivs: 1`, and leaves paths outside `$HOME` read-only. Setting
+    `environment-wsl-config` to `sandboxMode: danger-full-access` in the
+    **Settings → WSL Environment** Policy Card or `cordis.patch.yml` (keep
+    `daemonRuntime: electron` when editing manually) removes the outer `bwrap`:
+    `workspace-write` / `read-only` sessions still run inside the upstream
+    daemon's inner `bwrap`, JS file fence, and injected `writableRoots`, but
+    outer-only hardening (`denyReads`, `socketIsolation`,
+    `interopVisibility: masked`, `networkIsolation: none`, `readonlySubpaths`)
+    no longer applies to Layer B and `doctor` reports `environment.unconfined`;
   - The session-header "Open in VS Code (WSL)" (`vscode-remote://wsl+...`) menu
     item still covers Layer B placeholder workspaces (reading `localPath`).
     Since `0.4.0-alpha.2`, Layer B previews POSIX links natively with an

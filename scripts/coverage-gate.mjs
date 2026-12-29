@@ -332,7 +332,10 @@ if (command.length === 0) {
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const libDirectory = fileURLToPath(new URL("../lib/", import.meta.url));
-const allowlistPath = fileURLToPath(new URL("../test/coverage-allowlist.json", import.meta.url));
+// DSH_COVERAGE_ALLOWLIST_PATH is a test seam so release-scripts tests can
+// exercise scoped-entry handling with a fixture allowlist even when the real
+// allowlist has zero scoped entries.
+const allowlistPath = process.env.DSH_COVERAGE_ALLOWLIST_PATH || fileURLToPath(new URL("../test/coverage-allowlist.json", import.meta.url));
 const watchdog = fileURLToPath(new URL("./test-watchdog.mjs", import.meta.url));
 
 const allowlistFile = /** @type {{ modules?: Record<string, string | { reason?: string, line?: number, branch?: number, function?: number }>, excludedScripts?: Record<string, string> }} */ (JSON.parse(readFileSync(allowlistPath, "utf8")));

@@ -144,4 +144,22 @@ await check("concurrent sharedAgent calls return the exact same singleton", asyn
   resetSharedAgents();
 });
 
+await check("sharedAgentNativeNote returns undefined after recovery clears a demotion, and for an unknown distro", async () => {
+  configureAgentBackend("shell");
+  resetSharedAgents();
+  try {
+    const agent = sharedAgent("ze-note-recover", "wsl-note-recover.exe");
+    assert.equal(sharedAgentNativeNote("ze-note-recover", "wsl-note-recover.exe"), undefined, "never-reported pair has no note");
+    agent.onStart?.({ ok: false, native: true });
+    agent.onStart?.({ ok: true, native: false });
+    assert.match(sharedAgentNativeNote("ze-note-recover", "wsl-note-recover.exe") ?? "", /tried again/u, "demoted pair reports a note");
+    agent.onStart?.({ ok: true, native: true });
+    assert.equal(sharedAgentNativeNote("ze-note-recover", "wsl-note-recover.exe"), undefined, "a healthy native start clears demotion and suspicion so note is undefined again");
+    await agent.close();
+  } finally {
+    configureAgentBackend("shell");
+    resetSharedAgents();
+  }
+});
+
 summary("agent-shared");

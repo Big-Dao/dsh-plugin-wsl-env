@@ -354,6 +354,7 @@ export interface RemoteWatchRequest {
   readonly kind: "file" | "directory";
   readonly onChange: () => void;
   readonly onError: (error: Error) => void;
+  /** Aborts and disposes the subscription both while arming and after it is armed. */
   readonly signal: AbortSignal;
 }
 
@@ -670,12 +671,19 @@ export class WslRemoteWatchHub {
     const dispose = async (): Promise<void> => {
       if (disposed) return;
       disposed = true;
+      request.signal.removeEventListener("abort", onAbort);
       const hadPending = this.pendingAdds.delete(id);
       const hadSub = this.subs.delete(id);
       if (hadPending || hadSub) {
         this.sendLine({ op: "remove", id });
       }
       this.scheduleIdleShutdown();
+    };
+
+    const onAbort = (): void => {
+      const pending = this.pendingAdds.get(id);
+      void dispose();
+      pending?.reject(toError(request.signal.reason, "watch aborted"));
     };
 
     const addPromise = new Promise<void>((resolve, reject) => {
@@ -688,28 +696,20 @@ export class WslRemoteWatchHub {
       onError: (error) => {
         if (!disposed) {
           disposed = true;
+          request.signal.removeEventListener("abort", onAbort);
           request.onError(error);
         }
       },
     });
+    request.signal.addEventListener("abort", onAbort, { once: true });
     if (!this.sendLine({ op: "add", id, path: request.linuxPath, kind: request.kind })) {
       this.pendingAdds.delete(id);
       this.subs.delete(id);
+      request.signal.removeEventListener("abort", onAbort);
       this.scheduleIdleShutdown();
       throw new Error(`remote watch hub stdin closed for "${this.options.distro}"`);
     }
 
-    const onAbort = (): void => {
-      const pending = this.pendingAdds.get(id);
-      if (pending !== undefined) {
-        this.pendingAdds.delete(id);
-        this.subs.delete(id);
-        this.sendLine({ op: "remove", id });
-        pending.reject(toError(request.signal.reason, "watch aborted"));
-        this.scheduleIdleShutdown();
-      }
-    };
-    request.signal.addEventListener("abort", onAbort, { once: true });
     try {
       await addPromise;
     } catch (error) {
@@ -719,7 +719,6 @@ export class WslRemoteWatchHub {
       this.scheduleIdleShutdown();
       throw error;
     }
-    request.signal.removeEventListener("abort", onAbort);
     if (request.signal.aborted) {
       await dispose();
       throw toError(request.signal.reason, "watch aborted");

@@ -277,15 +277,19 @@ the distro's:
   It does not touch tokens in environment variables, and it does not reach
   interactive/file-tree root surfaces — the GUI file tree, the directory
   picker, a terminal the person opens, and the `fs-routing` row still read a
-  listed path (they have no `denyReads` key); MCP servers, LSP and host-side
-  tools are outside its coverage as well. The root `sandbox-wsl` row now supports
+  listed path (they have no `denyReads` key); MCP servers, non-WSL-host LSP,
+  and host-side tools are outside its coverage too (the plugin's Layer B WSL
+  `lsp` group — `lsp-fs-wsl` and `lsp-subprocess-wsl` — does enforce
+  `wslEnvironmentPolicy.denyReads` from `environment-wsl-config` with
+  `FS_READ_DENIED` and bwrap masks). The root `sandbox-wsl` row now supports
   synchronized `denyReads`, `socketIsolation`, and `interopVisibility`
   (automatically aligned when saved via the Policy Card or
   `policy-config`) for confined distro commands dispatched through
   `ctx.sandbox`; note that `ptc-runtime` workers still remain refused in distro
   sessions due to `stdio.control` transport constraints. When editing YAML by
-  hand, copy `denyReads` across `wsl-shell`, `wsl-fs`, `subprocess-wsl`, and
-  `sandbox-wsl` together: configuring only one row leaves other planes
+  hand, copy `denyReads` across `wsl-shell`, `wsl-fs`, `subprocess-wsl`,
+  `sandbox-wsl` (for root `ctx.sandbox`), and `environment-wsl-config` (for
+  Layer B WSL LSP) together: configuring only one row leaves other planes
   unprotected. Doctor reports row synchronization, command-plane
   prerequisites, and refused/skipped distro entries under `sandbox.deny-reads`;
   skipped entries at runtime reach the app log only at debug level. The command plane has no
@@ -882,8 +886,13 @@ directories proceed.
     unresolved, expired, or probe-failed), and `lsp-fs-wsl` refuses reads and
     symlinks resolving to denied paths with `FS_READ_DENIED`; LSP workspaces also
     follow both worktree placeholder subpaths and `host.cwd` switches carried by
-    `run-code-guard`. Current limits: real-desktop and real-language-server
-    acceptance remains pending;
+    `run-code-guard`. Acceptance status: real `/usr/bin/clangd` and
+    `typescript-language-server@6.1.0` were exercised on `ubuntu` inside the real
+    `bwrap` profile (`denyReads` + `maskInterop` + `maskWindowsDrive` +
+    `unshareNet`), completing `initialize`, `publishDiagnostics` / `tsserver`
+    hover, and `denyReads`/`/mnt` kernel masking via live `wsl.exe` probes; a live
+    desktop GUI LSP session was not run separately on this workstation (hosted
+    Cloud Gate covers the desktop suite independently);
   - `tool-terminal` (`terminal_*`) and `user_terminal_*` (all 8 persistent
     terminal tools) are promoted to `host: "independent"` for WSL execution
     hosts by `run-code-guard`; agent terminals route into WSL through

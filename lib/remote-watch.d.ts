@@ -72,6 +72,7 @@ export interface RemoteWatchRequest {
     readonly kind: "file" | "directory";
     readonly onChange: () => void;
     readonly onError: (error: Error) => void;
+    /** Aborts and disposes the subscription both while arming and after it is armed. */
     readonly signal: AbortSignal;
 }
 /**

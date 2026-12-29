@@ -395,6 +395,118 @@ test("WslRemoteWatchHub handles pre-abort, mid-start abort, start timeout, and c
   }
 });
 
+test("watch hub and pool dispose armed and pending subscriptions on signal abort and remove abort listeners", async () => {
+  const keepAlive = setInterval(() => {}, 1_000);
+  /** @type {Array<Record<string, any>>} */
+  const ops = [];
+  let holdAckForPath = "";
+  const fake = createFakeChild();
+  let buf = "";
+  fake.stdin.on("data", (chunk) => {
+    buf += String(chunk);
+    let idx;
+    while ((idx = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, idx);
+      buf = buf.slice(idx + 1);
+      if (line.length === 0) continue;
+      const msg = JSON.parse(line);
+      ops.push(msg);
+      if (msg.op === "add" && msg.path !== holdAckForPath) {
+        queueMicrotask(() => fake.stdout.write(`${JSON.stringify({ type: "ready", id: msg.id })}\n`));
+      }
+      if (msg.op === "shutdown") {
+        queueMicrotask(() => fake.emitExit(0));
+      }
+    }
+  });
+  const pool = new WslRemoteWatchPool({
+    idleShutdownMs: 60_000,
+    spawn: () => {
+      queueMicrotask(() => fake.stdout.write(`${JSON.stringify({ type: "hello" })}\n`));
+      return fake.child;
+    },
+  });
+  /** @param {string} path */
+  const lastAddId = (path) => [...ops].reverse().find((m) => m.op === "add" && m.path === path)?.id;
+
+  try {
+    // 1. Abort after `ready` (armed) disposes the sub, sends remove, drops the listener.
+    const sigA = new AbortController();
+    let changesA = 0;
+    const stopA = await pool.watch({
+      wslPath: "wsl.exe", distro: "Ubuntu", linuxPath: "/tmp/watch-a", kind: "file",
+      onChange: () => { changesA += 1; }, onError: () => {}, signal: sigA.signal,
+    });
+    const idA = lastAddId("/tmp/watch-a");
+    assert.ok(typeof idA === "number");
+    assert.equal(getEventListeners(sigA.signal, "abort").length, 1, "one armed abort listener");
+    fake.stdout.write(`${JSON.stringify({ type: "change", id: idA })}\n`);
+    await waitFor(() => changesA === 1, "armed change callback did not fire");
+    sigA.abort(new Error("session closed"));
+    await waitFor(() => ops.some((m) => m.op === "remove" && m.id === idA), "armed abort did not send remove");
+    assert.equal(getEventListeners(sigA.signal, "abort").length, 0, "abort listener removed on signal abort");
+    fake.stdout.write(`${JSON.stringify({ type: "change", id: idA })}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(changesA, 1, "no onChange after signal abort");
+    await stopA();
+    assert.equal(ops.filter((m) => m.op === "remove" && m.id === idA).length, 1, "dispose after abort is idempotent");
+
+    // 2. Abort while awaiting `ready` rejects watch and cleans maps + listener.
+    holdAckForPath = "/tmp/watch-pending";
+    const sigB = new AbortController();
+    const pB = pool.watch({
+      wslPath: "wsl.exe", distro: "Ubuntu", linuxPath: "/tmp/watch-pending", kind: "directory",
+      onChange: () => {}, onError: () => {}, signal: sigB.signal,
+    });
+    const assertionB = assert.rejects(pB, /cancel pending/u);
+    await waitFor(() => lastAddId("/tmp/watch-pending") !== undefined, "pending add was not sent");
+    sigB.abort(new Error("cancel pending"));
+    await assertionB;
+    const idB = lastAddId("/tmp/watch-pending");
+    assert.ok(ops.some((m) => m.op === "remove" && m.id === idB), "pending abort sent remove");
+    assert.equal(getEventListeners(sigB.signal, "abort").length, 0);
+    holdAckForPath = "";
+
+    // 3. Returned disposer removes the abort listener without aborting the signal.
+    const sigC = new AbortController();
+    const stopC = await pool.watch({
+      wslPath: "wsl.exe", distro: "Ubuntu", linuxPath: "/tmp/watch-c", kind: "file",
+      onChange: () => {}, onError: () => {}, signal: sigC.signal,
+    });
+    assert.equal(getEventListeners(sigC.signal, "abort").length, 1);
+    await stopC();
+    assert.equal(sigC.signal.aborted, false);
+    assert.equal(getEventListeners(sigC.signal, "abort").length, 0);
+
+    // 4. Per-sub error and child-exit cleanup also detach external signal listeners.
+    const sigD = new AbortController();
+    const errsD = [];
+    await pool.watch({
+      wslPath: "wsl.exe", distro: "Ubuntu", linuxPath: "/tmp/watch-d", kind: "file",
+      onChange: () => {}, onError: (err) => { errsD.push(err); }, signal: sigD.signal,
+    });
+    const idD = lastAddId("/tmp/watch-d");
+    assert.equal(getEventListeners(sigD.signal, "abort").length, 1);
+    fake.stdout.write(`${JSON.stringify({ type: "error", id: idD, message: "watch boom" })}\n`);
+    await waitFor(() => errsD.length === 1, "per-sub error callback did not fire");
+    assert.equal(getEventListeners(sigD.signal, "abort").length, 0, "per-sub error removed abort listener");
+
+    const sigE = new AbortController();
+    const errsE = [];
+    await pool.watch({
+      wslPath: "wsl.exe", distro: "Ubuntu", linuxPath: "/tmp/watch-e", kind: "file",
+      onChange: () => {}, onError: (err) => { errsE.push(err); }, signal: sigE.signal,
+    });
+    assert.equal(getEventListeners(sigE.signal, "abort").length, 1);
+    fake.emitExit(1);
+    await waitFor(() => errsE.length === 1, "child exit onError did not fire");
+    assert.equal(getEventListeners(sigE.signal, "abort").length, 0, "child exit removed abort listener");
+  } finally {
+    clearInterval(keepAlive);
+    await pool.dispose();
+  }
+});
+
 test("startAdaptiveRemotePoll applies idle backoff, resets on change, backs off on error, and cleans listeners", async () => {
   // Poll timers are unref'd in production; hold one ref'd handle for the test.
   const keepAlive = setInterval(() => {}, 1_000);

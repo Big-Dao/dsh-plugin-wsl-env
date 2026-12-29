@@ -761,11 +761,9 @@ export class WslRoutingFileSystem extends LocalFileSystem {
           const pool = (this.remoteWatchPool ??= new WslRemoteWatchPool());
           let disposed = false;
           let stopHub: (() => Promise<void>) | undefined;
-          const onAbort = (): void => { void dispose(); };
           const dispose = async (): Promise<void> => {
             if (disposed) return;
             disposed = true;
-            signal.removeEventListener("abort", onAbort);
             if (stopHub !== undefined) await stopHub();
           };
           try {
@@ -795,7 +793,7 @@ export class WslRoutingFileSystem extends LocalFileSystem {
               await dispose();
               throw new FsError("watch aborted", "FS_ABORTED", { cause: signal.reason });
             }
-            signal.addEventListener("abort", onAbort, { once: true });
+            // pool.watch / hub.watch owns the single signal-abort listener and calls stopHub on abort.
             return dispose;
           }
         }

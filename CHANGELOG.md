@@ -23,6 +23,25 @@ archive for its decade.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-29
+
+This minor release runs confined write residents on the native Rust agent by default (with automatic shell fallback), enforces `denyReads` and `socketIsolation` on Layer B LSP, replaces per-watch polling with a multiplexed in-distro `fs.watch` event hub, batches remote turn snapshots, and adds one-click Electron download retry with mirror hints and Policy Card management of `allowDevices`.
+
+> **Upgrade Notes:** Pre-1.0 minor release; existing configuration keys and exports are unchanged, but three runtime
+> behaviors change by default. (1) Confined write residents under `agentBackend: auto` (the default) now launch the
+> packaged static-musl `dsh-wsl-agent` ELF inside `bwrap` instead of `sh wsl-agent.sh` — if native preparation fails or
+> `maskWindowsDrive` / `denyReads` hides the binary they fall back to the shell resident automatically (`agentBackend:
+> native` refuses fallback explicitly). Raw wire cancel exit differs (`138` shell vs `143`/`137` native), while
+> `agentExecutionHandle.result()` normalizes both to `exitCode: null, signal: "SIGTERM"`; set `agentBackend: shell` to
+> keep the shell resident. (2) Layer B LSP (`lsp-fs-wsl` and `lsp-subprocess-wsl`) now enforces `denyReads` and
+> `socketIsolation` and follows worktree `host.cwd`: denied paths fail with `FS_READ_DENIED` or kernel masks and masks
+> fail closed when unresolved — workflows that previously let LSP read `denyReads` paths must adjust `denyReads`.
+> (3) Layer B `watch()` uses one shared in-distro Node/Electron `fs.watch` hub process per distro (refcounted handles,
+> idle shutdown, automatic fallback to single-RPC adaptive polling with `watchFingerprint` when the hub cannot arm).
+> `allowDevices` remains opt-in (`[]` default); saving the Policy Card KVM chip synchronizes `allowDevices` across
+> `wsl-shell`, `sandbox-wsl` and `environment-wsl-config`.
+
+
 ### Added
 
 - **Panel one-click retry and mirror-source hint for failed Linux Electron downloads.** The **Settings → WSL Environment** live-health block now renders Electron runtime preparation `error` entries with their failure detail, current download source (`remoteWorkspaces.electronSource`, also exposed on `wslEnvironmentRuntime.electronSource`), a **Retry download** button and a mirror-source hint (including a copyable `electronSource: https://npmmirror.com/mirrors/electron` config line and a reminder that pinned/`electronSha256` SHA-256 verification still applies and restart is needed after editing `cordis.patch.yml`). Retrying calls `POST /api/wsl-env/status?action=runtime-retry&distro=<name>` on `src/status.ts`, which is `application/json`-CSRF-guarded, delegates to `wslEnvironmentRuntime.prepare(distro)` (per-distro single-flight; shared download continues on the Host even if the HTTP caller disconnects) without listing distros or spawning doctor probes, and returns `{ ok, error?, remoteWorkspaces }` so the panel refreshes the phase (`ready` or `error`) and busy flag in one update. Downloading rows also show `(N MB)` progress.
@@ -39,6 +58,11 @@ archive for its decade.
 
 ### Fixed
 
+- **`WslRemoteWatchHub` / `WslRemoteWatchPool` now honor `signal.abort()` after a subscription has armed.**
+  Previously `hub.watch` removed its `abort` listener as soon as the child acknowledged `ready`, so aborting the
+  caller's `AbortSignal` after startup left the `onChange` subscription live and prevented the hub's idle shutdown.
+  One `{ once: true }` listener now covers arming and armed lifetimes and is detached on dispose, `onError`, and child
+  exit (matching `startAdaptiveRemotePoll`); `WslRoutingFileSystem.watch()` also remains idempotently protected.
 - **Cross-platform and Node 22 test compatibility after P0–P3 additions.** `test/bwrap-security.test.mjs` LSP mask assertion now accepts either EOF-empty or kernel `EACCES` (`Permission denied`) for `/dev/null`-masked files while asserting denied bytes never leak (matches documented `denyReads` `Permission denied` semantics and real unprivileged-userns bwrap). `test/run-code-guard.test.mjs` canonicalizes the expected `localRoot` with `realpathSync.native` (matching `canonicalExistingPathSync`) (Windows 8.3 `RUNNER~1` short temp paths vs resolved long paths). `test/remote-watch.test.mjs` holds a ref'd interval during tests that await unref'd hub/poll timers against in-memory fake children (Node 22 `beforeExit` cancelled them with `cancelledByParent`). `test/environment-electron-installer.test.mjs` pins fake Electron `process.versions.node` to `"24.22.3"` instead of the host runner's Node version (`v22` CI nodes are outside `DAEMON_NODE_RANGE`). `test/picker-branches.test.mjs` and `test/agent-confined-native.test.mjs` guard POSIX-only fake-executable/`.`mjs` shebang and colon-directory segments to non-Windows hosts while keeping pure stub and string assertions cross-platform.
 - **Confined write residents with `maskWindowsDrive: true` bind the shell script into the private run dir.** Previously `confinedAgent` masked `/mnt` without binding the shell script's package directory, so the shell resident could not start when the plugin mirror lived on `/mnt/c`. It now uses the same `entry` subdir bind layout as `SessionRuntimes` (and `AGENT_READONLY_PRIVATE_RUN_DIR` for `read-only` with `maskWindowsDrive: true`).
 - **`RemoteGitSnapshots.findBlob()` classifies Git symlinks (`120000`) as `{ kind: "other" }`.** Real `git ls-tree -z -l` emits numeric target lengths rather than `-` for symlink entries; `locateRun` now checks mode `120000` explicitly instead of treating them as regular blobs.
@@ -48,7 +72,10 @@ archive for its decade.
 
 - Real-machine WSL acceptance on 2026-12-29 (run through WSL interop `wsl.exe` against live distros on this workstation, plus in-distro nested `bwrap` checks): official `test/probe/native-session.mjs` on `ubuntu` passed 10/10 (ELF sha256, systemd scope cgroup, EXEC, FS write/read, KILL group reaping with resident survival, wrong-digest refusal, scope teardown reaping background survivor, cache kept); `confinedAgent` with `agentBackend: auto` on both `ubuntu` (glibc) and `alpine-bt` (Alpine musl BusyBox, no Node/clangd) ran the native ELF inside real `bwrap` and passed NUL stdin preservation, exact FS write/read visibility from outside the resident, kernel refusal of `/etc` writes outside the workspace, and symlink-swap workspace refusal on restart (8/8 checks, scratch dirs removed); real `/usr/bin/clangd` launched by `buildWslLspLaunch` on `ubuntu` inside the `bwrap` read-only profile with `denyReads` + `maskInterop` + `maskWindowsDrive` + `unshareNet` completed LSP `initialize`, returned `publishDiagnostics` for an injected C syntax error, and passed `denyReads`/`/mnt` kernel masking probes while the workspace stayed readable.
 - P3 second-batch real-machine acceptance and upstream watch on 2026-12-29 (details in `docs/upstream/watch-2026-12-29-rc.2.md`): non-systemd `probeSessionRuntime` on `alpine-bt` and `archlinux` returned named PID 1 refusals while `bwrapUsable` stayed true (`ubuntu`/`debian-bt` controls `null`); isolated `typescript-language-server@6.1.0` + `typescript@5.9.3` inside `buildWslLspLaunch`'s read-only `bwrap` (`denyReads` + `maskInterop` + `maskWindowsDrive` + `unshareNet`) completed LSP `initialize` and `tsserver` hover (`const value: string`) with `denyReads` masked; Electron cold chain on initially uncached `debian-bt` recorded `phase: "error"` in 485 ms on an unreachable source, then downloaded the real zip from `https://npmmirror.com/mirrors/electron` (123,245,398 bytes in ~10 s) with SHA-256 byte-identical to official pinned `765b846228…` (`verifying -> installing -> ready`), stopped cleanly at the shared-library probe (`libnspr4.so` missing, `autoInstallSystemLibs: false` opt-out honored with remedy message, zero root installs, test cache cleaned), and on `ubuntu` the `POST ?action=runtime-retry` route resolved `ok: true` / `phase: "ready"` in 976 ms. Panel mirror-hint copy calibrated to `~120 MB` download / `~220 MB` extracted. Upstream npm `next: 0.4.0-rc.2` tarballs checked: `dsh-exec-host` moves `daemon.js` to `lib/daemon.js` but preserves `./daemon.js` and `./bootstrap-releases` `exports`, `BOOTSTRAP_RELEASES` stays Node `24.22.3` / ripgrep `1.18.0`, inner `bwrap` still lacks `--dev-bind` and `FileReferenceTraversal` is still unexported; the 10 tracked GitHub discussions remain open with no chosen answer (`#10260`'s 2026-12-29 update is a community repro/candidate patch on `0.4.0-rc.1`, not an official merge).
-- Local gates passed on 2026-12-29 after P0–P2 and the allowlist convergence: `pnpm test` (929 total, 921 pass, 0 fail, 8 skipped, 101.7s), `pnpm run test:coverage` (921 pass, 0 fail, 8 skipped; global lines/branches/functions 93.31% / 86.81% / 89.04%; 130/127 shipped modules measured plus 4 full string exemptions, zero scoped per-module exemptions remaining; `agent-shared.js` 100.00/100.00/100.00 and `picker.js` 99.11/89.10/85.00 against the standard 85/70/60 floors), and `pnpm run test:browser` (59/59 pass, client coverage 19 files at 94.3% lines / 89.2% functions — unchanged client bundle since that run).
+- Local machine watch, sandbox, and preset evidence on 2026-12-29 on 2026-12-29: real-distro `WslRemoteWatchHub` with explicit `runtime.nodeBinary` on `ubuntu` (via `wsl.exe -d ubuntu --exec`) observed cross-process appends, directory creates, and rename-over on one shared child with zero `onError`, and after `signal.abort()` emitted zero further callbacks with zero retained `abort` listeners and clean `close()` (tested under both Node 26.14.0 and Node 22.24.0 alongside `test/remote-watch.test.mjs` and `test/fs-routing.test.mjs`, 8/8 passing each); `bash test/probe/sandbox.sh` inside a nested `bwrap` with a writable `$HOME` tmpfs held **all 43 expectations** (the workstation's outer DSH session binds `$HOME` read-only, which otherwise prevents creating the probe's own `$HOME` fixtures; the `INFO` interop escape stayed open as documented, and Windows `%TEMP%` probe files were removed); `node scripts/check-preset-release.mjs` passed (`preset-wsl`, `preset-wsl-exec-host` and the snapshot match published `@deepseek-ai/dsh-web-app@0.4.0-rc.1`, 57 module rows resolvable); non-systemd scope probes (`alpine-bt`, `archlinux`), confined `clangd` and `typescript-language-server@6.1.0` LSP, native confined residents on `ubuntu`/`alpine-bt`, official `test/probe/native-session.mjs` (10/10),.
+- Local release gates passed on this `0.47.0` checkout on 2026-12-29: `pnpm test` (930 tests: 922 passed, 0 failed, 8 skipped, 106.7s; style, links, requirements, doc consistency, syntax, build freshness, and `tsc --noEmit` all green), `pnpm run test:coverage` (922 pass, 0 fail, 8 skipped; global lines/branches/functions **93.32% / 86.82% / 89.10%**; 130 of 127 shipped modules measured plus 4 whole-module allowlist entries, **zero scoped per-module exemptions**, all clearing 85/70/60 floors), `pnpm run test:browser` (59/59 passed, 0 failed, 0 skipped; client coverage 19 files at 94.3% lines / 89.2% functions), and `node scripts/check-preset-release.mjs` (`ok`: `preset-wsl`, `preset-wsl-exec-host` and the snapshot match published `@deepseek-ai/dsh-web-app@0.4.0-rc.1`, 57 module rows resolvable). Hosted tag `CI` and tag `release.yml` (`gates`, `ci-green`, candidate Windows official-package smoke, publish, and post-release smoke) provide the tag-bound evidence for the exact tagged commit.
+- Security statement review (all 5 points, 2026-12-29): `ENFORCEMENT` is `"partial"` in `src/sandbox-core.ts` and docs (`README.md`, `ARCHITECTURE.md`, `LIMITATIONS.md`, `SECURITY.md`); `probe:sandbox` held all 43 expectations in a writable-`$HOME` nested `bwrap` (including the documented `INFO` WSL interop escape); `LIMITATIONS` retains `denyReads` two-step window, default-profile interop bypass, case-insensitive mounts, and `/proc`/same-user residuals while updating stale LSP coverage text to match `lsp-fs-wsl`/`lsp-subprocess-wsl`; `denyReads`/`socketIsolation`/`interopVisibility`/`networkIsolation`/`allowDevices` were verified synchronized across `wsl-shell`/`wsl-fs` (preset block), `subprocess-wsl`, `sandbox-wsl`, and `environment-wsl-config` after `mergePolicyIntoPatch` (with doctor's `sandbox.deny-reads` parity tests green); `SECURITY.md` supported row points to npm `latest` (becomes `0.47.0` on publish).
+- Pre-release 6-persona walkthrough and clean-profile cold-start smoke (2026-12-29, static audit plus targeted real probes): Web/Python — shared `fs.watch` hub with `denyReads` refusal and polling fallback verified on `ubuntu`, `writableRoots` package caches honored (`probe:sandbox`), HMR update gate green in Cloud Gate; Rust/Go/C++ — real `clangd` and `typescript-language-server` confined LSP verified (`initialize`, diagnostics/hover, `denyReads`/`/mnt` masking), LSP follows worktree `host.cwd`, `findBlob` `120000` git symlink fix, native confined resident green on `ubuntu`; Android/Virtualization — Policy Card `allowDevices` KVM fixed-name chip requires explicit confirmation and rejects free-text devices, `NoNewPrivs` and group-device kernel tests green (note: this workstation has no `/dev/kvm`, so positive `/dev/kvm` bind probes self-skip); AI/GPU — `/dev/dri`, `/dev/dxg` and host `/dev` nodes stay hidden under `--dev /dev` outer bwrap, `allowDevices` accepts only `kvm` (never GPU paths), `writableRoots` cache grants verified; Containers/Sysadmin — socket stances (`Balanced`/`Strict` bus/socket masks) and `NoNewPrivs` `sudo` refusal verified, `/etc` writes kernel-refused inside confined native resident on `ubuntu` and `alpine-bt`, non-systemd `alpine-bt`/`archlinux` get named PID 1 refusal with bwrap still usable; Enterprise/Multi-distro/Non-`$HOME` — Alpine musl native resident, `archlinux` PID 1 check, `networkIsolation: none` route drop, and clean-profile smoke all verified. Clean-profile cold-start smoke (empty `cordis.patch.yml` in isolated temp directory, not touching the live desktop profile) passed 3/3 legs: default mount writes workspace and refuses outside workspace with `EROFS` -> Policy Card `mergePolicyIntoPatch` + `writePatchFileAtomicAsync` grant of `writableRoots` unlocks only the granted root -> `removePolicyFromPatch` restores exact `DEFAULT_POLICY` and re-confines the path. Local `run-all-when-closed.sh` (which closes running Harness processes) was not run on this workstation while the maintainer's desktop app is open; hosted Cloud Desktop WSL Gate and the tag `release.yml` candidate/post-release official-package gates cover closed-app probes, install E2E, HMR update, and session sandbox.
 
 ## [0.46.0] - 2026-12-29
 
@@ -146,117 +173,3 @@ removing legacy compatibility paths, deprecated config keys, and committed Rust
 - Local gates passed on 2026-12-28: `pnpm test` (843/843 passed, 0 failed, 0 skipped), `pnpm run test:coverage` (119 of 116 shipped modules measured plus 4 allowlisted, all clear 85/70/60 per-module floors; overall 92.76% lines / 85.85% branches / 88.61% functions), `pnpm run test:browser` (56/56 passed; client coverage 93.7% lines / 88.2% functions), `pnpm run check:preset-release`, `check-upstream-contract.mjs` against `dsh 0.4.0-rc.1`, `agent/native/crate/test.mjs` (54/54 passed), `probe:sandbox` (43/43 expectations held), and `peripheral-routes` step 4 mock check (20 passed, 3 auth skipped).
 - Hosted gates passed on `666b42a2`: `CI` run `52330808319` (all 19 non-skipped jobs green, including `native agent`, `native packages`, `coverage`, `red-before`, `browser`, Node 22/24 Ubuntu/Windows `unit`, `bwrap` kernel security, containers, and Electron cold start), `Cloud Desktop WSL Gate` run `52330808221` (`Windows Desktop Harness and WSL plugin` green in 11m8s, including Settings → WSL Environment smoke, `peripheral-routes`, bwrap fence, closed-app probe suite, and release gates), and `peer-canary` run `52330820329` (`canary` and `upstream-contract` green; issue `#181` closed).
 - Local manual closed-app Desktop probe suite (`test/probe/run-all-when-closed.sh --include-fs`) was not run separately on this workstation; hosted Cloud Desktop WSL Gate `52330808221` exercised the Windows Desktop + WSL closed-app probe suite.
-
-## [0.44.0] - 2026-12-27
-
-This minor release closes the Layer B tool-surface gaps for LSP, Office output mapping
-and worktrees, and makes the WSL execution-host runtime bootstrap work across minimal
-and musl distros.
-
-### Added
-
-- **Layer B WSL LSP isolation group (`lsp`).**
-  `preset-wsl-exec-host` mounts an `lsp-wsl` group (`lsp-fs-wsl`,
-  `lsp-subprocess-wsl`, upstream `dsh-lsp`/`dsh-lsp-stdio`/`dsh-tool-lsp`) with
-  isolated `fs`, `subprocess` and `lsp` services. `src/lsp-fs-wsl.ts` maps
-  remote-workspace placeholders and WSL UNC/POSIX paths to distro targets and
-  reads source files read-only through the exec-host daemon;
-  `src/lsp-subprocess-wsl.ts` launches configured language servers inside the
-  distro through `wsl.exe --cd <cwd> --exec bwrap ...` (read-only root, private
-  `/tmp`, explicit env forwarded through `WSLENV`). Defaults are `clangd` and
-  `typescript-language-server` from the distro `PATH`; non-WSL hosts, a
-  non-empty `denyReads`, and `socketIsolation` other than `off` fail closed, and
-  LSP workspaces do not yet follow a worktree-switched cwd. New package exports:
-  `./lsp-fs-wsl` and `./lsp-subprocess-wsl`.
-- **Office output bridge for `document_convert` / `document_recalculate` on Layer B.**
-  `run-code-guard` promotes both tools to `host: "independent"` on WSL execution
-  hosts and wraps `execute`: the OfficeKit output must lie inside
-  `officeKit.outputDirectory`, is mapped to `/mnt/<drive>/...`, and is probed
-  through the exec-host daemon for visibility, readability and byte-size
-  agreement. Explicit Windows drive/UNC inputs from a WSL session are refused,
-  and a masked/unreadable drive fails closed; parsing still runs in the
-  Windows-host OfficeKit.
-- **WSL worktree bridge for `enter_worktree` / `exit_worktree`.**
-  `run-code-guard` promotes both tools on WSL execution hosts and routes them to
-  `src/wsl-worktree.ts`: Git runs inside the distro through the exec-host daemon
-  under the Session's sandbox mode, the pool stays under the current remote
-  workspace repository's `.agents/worktrees`, and only the Session's host cwd
-  switches (the local placeholder stays unchanged; exit is derived from the pool
-  path and survives reload/resume). Read-only Sessions, invalid names/`from`,
-  duplicate branches/paths, and non-WSL hosts are refused; the pre-start
-  worktree panel still does not follow remote paths.
-- **Managed ripgrep bootstrap for the Layer B execution-host daemon.**
-  `environment-wsl` and `environment-wsl-config` probe `rg --version` and require
-  14.0.0 or newer; when it is missing or older they install upstream-pinned
-  `@vscode/ripgrep` 1.18.0 from `ripgrepSource` (default
-  `https://registry.npmjs.org`), verifying the tarball's SHA-512 SRI and the
-  executable's SHA-256 before atomically publishing into
-  `~/.cache/dsh-wsl/environment/ripgrep/`. `bootstrapRipgrep: false` disables
-  installation and an invalid explicit `ripgrepPath` fails directly. The
-  doctor's `tools.rg` row now reports the version and the Layer B fallback.
-- **Managed Node bootstrap across more distros.**
-  The managed Node installer selects upstream `linux-x64-musl` for x86_64 musl
-  distros (with a clear failure for arm64 musl), falls back to `python3`'s
-  `tarfile` when `tar` is absent (minimal openSUSE Tumbleweed), and prints the
-  loader error plus the `libstdc++` remedy when an Alpine musl Node lacks
-  `libstdc++.so.6`/`libgcc_s.so.1`. `environment-wsl-config` also exposes
-  `wslEnvironmentPolicy` so the LSP bwrap profile mirrors
-  `maskWindowsDrive`/`interopVisibility` and `networkIsolation: none`.
-  Multi-distro measurements (8 real x86_64 WSL 2 distros) are recorded in
-  `docs/COMPATIBILITY.md`.
-- **`wsl_doctor` reports the blocked PTC runtime.**
-  A new `exec-host.ptc-runtime` warning explains that `run_code` remains
-  fail-closed on confined WSL execution hosts because the PTC program runs in
-  the host runtime, with the `bash`/local-host/Layer A remedies.
-
-### Changed
-
-- **DSH `0.4.0-rc.1` compatibility line (covering `0.4.0-alpha.3` and `0.4.0-rc.1`).**
-  Dev pins, peer floors, and `engines.dsh` move to `0.4.0-rc.1` (vendor pins:
-  Cordis `4.3.0`, `cordis-plugin-include`/`loader` `1.3.0`, Schemastery
-  `3.21.0`). npm `next` now names `0.4.0-rc.1` (while `alpha` is
-  `0.4.0-alpha.3` and `latest` is `0.3.0-rc.5`), and `release.yml` switches
-  `DSH_OFFICIAL_HARNESS_CHANNEL` back to `stable` (where the `0.4.0-rc.1`
-  installer is published). `test/fixtures/` moves to `dsh-web-app@0.4.0-rc.1`
-  (`standard.patch.yml` and bundle patches are byte-identical to
-  `0.4.0-alpha.2`, 0/21 seam source files changed, and no `src/` or `client/`
-  runtime changes were required). The two newly reviewed upgrade guides
-  (`v0.4.0-alpha.2/transcript-width-variables`,
-  `v0.4.0-alpha.3/llm-type-map-declarations`) are added to
-  `REVIEWED_UPGRADE_GUIDES`.
-- **Optional peers and preset modules for the Layer B tool groups.**
-  The package adds optional peer dependencies for `@deepseek-ai/dsh-lsp`,
-  `@deepseek-ai/dsh-lsp-stdio`, `@deepseek-ai/dsh-tool-lsp` and the additional
-  `@deepseek-ai/dsh-*` services the adapters read, and ships the `lsp-wsl` group
-  in the Layer B preset. `check:preset-release` treats those desktop-bundled LSP
-  modules as optional instead of requiring them in the published web-app
-  manifest.
-
-### Fixed
-
-- **Bridge official `@deepseek-ai/dsh-timeline` tools (`timeline_*`) on Layer B WSL execution hosts and fix pre-load promotion order.**
-  Upstream `dsh-timeline` omits `ToolDefinition.host` on `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, and `timeline_reply`, so Layer B sessions refused them with `HOST_UNSUPPORTED` while `allowTodo: false` also masked `todo_write`. `src/run-code-guard.ts` now promotes those 5 session-log-only built-in tools to `host: "independent"` on WSL execution hosts (keeping non-WSL `ssh-*` denied and stepping back automatically once upstream declares `host`), wraps `ToolsService.selectBaseRoot` (seam #30) so pre-loaded global `timeline_*` and `terminal_*`/`user_terminal_*` tools are promoted regardless of load order without double-wrapping `terminal_open`, and updates `EXEC_HOST_TOOLS_NOTE` in `src/cwd-prompt.ts`.
-- **Fix both Session-panel Environment warnings on Layer B WSL workspaces.**
-  `client/remote-workspace-display.js` now translates `workspaces.environments`, `workspaces.checkResources`, `workspaces.unavailableDirectories`, and `workspaces.updateEnvironment` alongside `sessions.list` and `workspaces.list` (removing the false `不可用` badge and ghost `+1` folder count introduced by DSH 0.4.0's multi-folder environment comparison). `src/subprocess.ts` and `src/git-route.ts` now resolve Layer B placeholder `cwd` values to WSL UNC for `sandboxSpawnRewrite` and `gitSpawnRewrite` (with `forceDiscovery: true` translating `--show-toplevel`, `--git-common-dir`, `--git-dir`, `--absolute-git-dir`, and `--git-path`), fixing `client-ui-forge` "无法读取 Git 信息" under `workspace-write`, `read-only`, and `danger-full-access`.
-- **Fix sidebar workspace React `#185` crash and residual `+1` folder mismatch in `ProjectRow`.**
-  `client/remote-workspace-display.js` now tracks independent snapshot versions and subscriber buckets for `sessions.list`, `workspaces.list`, `workspaces.environments`, and `workspaces.unavailableDirectories`, deduplicates placeholder `/resolve` lookups by `localPath.toLowerCase()`, and coalesces subscriber notifications on a single re-entrancy-safe microtask so resolving dozens of Layer B sessions for known placeholders never invalidates `workspaces.list.items` or triggers React 19 `Minified React error #185` in `WorkspaceBrowser`. Flushing now also wakes pre-existing `ClientWorkspaceModel.listeners` / `unavailableListeners` and triggers an initial `environments.getSnapshot()` probe so `ui-session-panel` mirrors subscribed before adapter install stay aligned with POSIX paths (no residual `+1`). Added regression gates in `test/remote-workspace-display.test.mjs`, `test/browser/e2e.test.mjs` (60-workspace/80-session React burst + pre-subscribed `ProjectRow`), and `test/probe/web-ui-smoke.mjs` (`sidebar-workspaces`).
-- **`bootstrap.sh` no longer depends on `awk` to read probe facts.**
-  Minimal openSUSE Tumbleweed images have no `awk`, so the previous parser made
-  installed tools (`bwrap`, `rg`, `git`, `inotifywait`) look missing and could
-  trigger an unnecessary reinstall. `tool_path` is now pure shell, and a
-  regression test runs `bootstrap.sh` on an `awk`-free `PATH`.
-
-### Verification
-
-- Local gates passed on 2026-12-27: `pnpm test` (868 tests: 862 passed,
-  6 skipped, 0 failed), `pnpm run test:coverage` (121 shipped modules measured,
-  all clear the 85/70/60 per-module floors; overall 92.69% lines / 85.94%
-  branches / 87.87% functions), `pnpm run test:browser` (65 tests; client
-  coverage 93.5% lines / 88.5% functions), and `pnpm run check:preset-release`.
-- Real-machine evidence: a real Desktop Layer B session on 2026-12-27 verified
-  `clangd` LSP definition/hover/references with outside-workspace refusal and
-  worktree create/enter/exit. Office `document_convert` / `document_recalculate`
-  execution, the masked-drive deployment mode and the full multi-distro desktop
-  matrix were not exercised while preparing this release, and the closed-app
-  real-machine probe suite was not run locally; hosted CI and the tag's
-  candidate and post-release smoke gates produce their own evidence.

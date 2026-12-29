@@ -147,12 +147,13 @@
   工具在 `workspace-write` 下同样拒绝。条目必须落在发行版自己的文件系统上：落在大小写
   不敏感的挂载上的条目会被拒绝，整份名单随之失效（见下一条）。
   它不处理环境变量里的令牌，也不对文件路由或用户终端生效——GUI 文件树、目录选择器、人开的终端与
-  `fs-routing` 行照常读到名单内的路径（`fs-routing` 不设此键）；MCP、LSP 和宿主侧工具同样
-  不在覆盖范围。根 `sandbox-wsl` 行现已支持与 `wsl-shell` / `wsl-fs` 同步的 `denyReads`、
+  `fs-routing` 行照常读到名单内的路径（`fs-routing` 不设此键）；MCP 服务器、非 WSL 执行主机的 LSP
+  和宿主侧工具不在覆盖范围（插件 Layer B 的 WSL `lsp` 隔离组即 `lsp-fs-wsl` / `lsp-subprocess-wsl`
+  会按 `environment-wsl-config` 即 `wslEnvironmentPolicy` 的 `denyReads` 以 `FS_READ_DENIED` 拒绝读取并在 `bwrap` 中遮蔽目标）。根 `sandbox-wsl` 行现已支持与 `wsl-shell` / `wsl-fs` 同步的 `denyReads`、
   `socketIsolation` 与 `interopVisibility`（策略面板保存时自动对齐），
   用于约束经 `ctx.sandbox` 传入的发行版命令；不过如前文所述，`ptc-runtime` 因 `stdio.control`
   跨 `wsl.exe` 制限在发行版会话仍被拒绝。名单须同步写入
-  `wsl-shell`、`wsl-fs`、`subprocess-wsl`（以及需要保护根 `ctx.sandbox` 时同步写入 `sandbox-wsl`），
+  `wsl-shell`、`wsl-fs`、`subprocess-wsl`（需要保护根 `ctx.sandbox` 时同步写入 `sandbox-wsl`；需要保护 Layer B WSL LSP 时同步写入 `environment-wsl-config`，策略面板保存会自动对齐这些行），
   手动单行配置时各面互不联动：仅配一行时其余执行面仍可访问目标文件；`doctor` 已提供 `sandbox.deny-reads` 检查行核对配置同步、命令面前置开关及无效条目，而运行时被跳过的条目仍仅记录至应用 debug 日志。命令面无额外提示文本，模型仅能看到空目录或 `Permission denied`。单次 `danger-full-access` 策略会解除变更入口守卫，此时编辑会返回名单文件的前后内容；而搜索守卫无视权限模式，即使在 `danger-full-access` 会话中命中名单目标仍会被拒绝。读取工具的名单校验则遵循部署默认模式而非单次调用：若部署默认为 `danger-full-access`（或 `wsl-fs` 设为 `sandbox: false`），即使某条命令收窄为受限模式，读文件工具仍不设防，模型可先用读文件工具读出内容后再写入受限命令。名单解析失败一律按 fail-closed 拒执行（命令报 `SANDBOX_UNAVAILABLE`，文件工具报 `FS_IO_ERROR`，搜索被拒），命令侧错误信息沿用上游 `SandboxUnavailableError` 模板，修复发行版访问或清空 `denyReads` 才是根本解决之道。无论是否配置 `denyReads`，`enforcement` 均维持 `partial`。详见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md#hidden-paths-denyreads)。
 - **`denyReads` 的别名与旁路** —— 第二条会在解析时被拒，其余三条绕得过去：
   - **Windows interop。** 默认配置下（`interopVisibility` 为 `visible`、`socketIsolation`
@@ -541,8 +542,10 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     `interopVisibility`、`networkIsolation: none`、`denyReads` 与 `socketIsolation`（含 `Balanced` /
     `Strict` 姿态）完整镜像至只读 `bwrap` profile（过滤私有 `/tmp` 下掩蔽路径；掩蔽未解析、过期或探测失败时 fail-closed），
     且 `lsp-fs-wsl` 会拒绝读取被遮蔽路径及指向被遮蔽目标的符号链接（`FS_READ_DENIED`）；LSP 工作区同时跟随
-    worktree 占位子路径与 `run-code-guard` 透传的 `host.cwd` 切换。当前限制：真实桌面
-    与发行版内真实语言服务器端到端验收仍待完成；
+    worktree 占位子路径与 `run-code-guard` 透传的 `host.cwd` 切换。验收现状：已在 `ubuntu` 真实
+    `bwrap` profile（`denyReads` + `maskInterop` + `maskWindowsDrive` + `unshareNet`）内经 `wsl.exe` 真实发行版探针完成真实
+    `/usr/bin/clangd` 与 `typescript-language-server@6.1.0` 的 `initialize`、`publishDiagnostics` / `tsserver` hover 与
+    `denyReads`/`/mnt` 内核遮蔽验证；本工作站未单独跑实时桌面 GUI 的 LSP 会话（hosted Cloud Gate 桌面门禁独立覆盖）；
   - `tool-terminal`（`terminal_*`）与 `user_terminal_*`（8 个持久终端工具）通过
     `run-code-guard` 在 WSL 执行主机上提升为 `host: "independent"`，Agent 终端
     经 `wsl.exe` + `bwrap` 沙箱（`danger-full-access` 下不套沙箱）路由进 WSL，

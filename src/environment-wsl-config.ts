@@ -25,6 +25,7 @@ import { findLinkedWorktreeCommonDir } from "./worktree-grants.js";
 import { configuredWritableRootsForDistro, registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
 import { markConfinedWslEnvironment } from "./environment-watch.js";
 import { createWslEnvironmentTransport, prepareWslEnvironmentRuntime, type WslEnvironmentTransportOptions } from "./environment-wsl-core.js";
+import { DEFAULT_ELECTRON_DOWNLOAD_SOURCE } from "./environment-electron-runtime.js";
 import {
   WSL_ENVIRONMENT_SHARED_SCHEMA,
   buildWslEnvironmentTransportOptions,
@@ -175,6 +176,8 @@ export interface WslConfigDiscoveryController {
 
 /** Runtime preparation interface shared with the remote-workspace flow. */
 export interface WslEnvironmentRuntimeService {
+  /** Active Electron archive download base URL (shown with mirror hints on failure). */
+  electronSource?: string;
   /**
    * Prepare and verify the daemon runtime for a distro. Progress is published
    * through runtimePreparationSnapshots(); concurrent calls for one distro
@@ -196,6 +199,7 @@ export function createWslRuntimePreparationService(
 ): WslEnvironmentRuntimeService {
   const preparing = new Map<string, Promise<void>>();
   return {
+    electronSource: (baseTransport.electronSource ?? "").trim() || DEFAULT_ELECTRON_DOWNLOAD_SOURCE,
     prepare(distro, signal) {
       const key = distro || "default";
       const existing = preparing.get(key);

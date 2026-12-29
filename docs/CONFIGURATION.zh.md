@@ -141,7 +141,7 @@ Layer B 的 `environment-wsl-config`（自动发现全部已安装 WSL 发行版
 | `electronPath` | `''` | 预装 Linux Electron 二进制路径；留空自动下载并安装固定版本。 |
 | `electronVersion` | `''` | 引导时覆盖固定 Electron 版本号。 |
 | `electronSha256` | `''` | 覆盖 Electron 版本或镜像时校验用的预期 SHA-256 十六进制摘要。 |
-| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron 发行包下载基址。 |
+| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron 发行包下载基址（Linux Electron 约 220 MB 首次下载由宿主侧拉取该基址下的 `v<version>/electron-v<version>-<target>.zip`）。可换成符合相同目录结构的镜像基址（例如 `https://npmmirror.com/mirrors/electron`），修改后需重启 DSH；压缩包仍会按内置固定或 `electronSha256` 的 SHA-256 校验，镜像站无法替换内容。首次下载失败时，**设置 → WSL 环境** 页面的「当前健康」区域会显示失败详情、一键「重试下载」按钮（走 `POST /api/wsl-env/status?action=runtime-retry&distro=<name>`，按发行版单飞复用 `wslEnvironmentRuntime`）以及当前下载源与镜像配置行提示（可复制 `electronSource` 配置行）。 |
 | `writableRoots` | `[]` | 外层 `bwrap` 与 `execHosts.define()` 额外授权的可写目录（与 `wsl-shell` / `wsl-fs` / `sandbox-wsl` 同步）。 |
 | `writableRootsByDistro` | `{}` | 按发行版覆盖 `writableRoots`（空列表表示该发行版不额外授权）。 |
 | `readonlySubpaths` | `[]` | 在 `workspace-write` 下位于工作区或可写根内、重新以 `--ro-bind` 设为只读的物理 Linux 子路径。 |
@@ -738,7 +738,7 @@ Web 客户端（状态面板、主机模式提示与访问方式弹窗）同样�
 - **`wsl_doctor` 模型工具**：默认 `depth: "quick"`（约 10 秒，涵盖宿主机事实、会话沙箱四件套、`bwrap` 与合并的可选工具探测，不跑冒烟与端口扫描）适合作为首轮排查；后续可通过 `section`（`host` / `sandbox` / `session` / `conf` / `net` / `agent`）收窄追踪，或传入 `depth: "full"` 运行全量检查。
 - **`/wsl-doctor [quick|full|<section>] [--distro <name>]`**：在宿主机侧运行同样诊断并将清单直接渲染到界面，不进入模型上下文。未显式传 `--distro` 时尝试从工作目录解析发行版；未命中且生效配置为 `auto` 时会遍历全部已安装发行版（受 `60s` / `120s` 命令预算限制并提示使用 `--distro` 收窄）。
 - **独立 CLI（`pnpm run doctor`）与 `DSH_WSL_DOCTOR`**：支持 `--quick`、`--sections <csv>`、`--all`、`--fix`（自动清理过期 scope 与异常缓存后复检）、`--fix-owned`（仅限插件自有状态）、`--install`（确认后装包）、`--install-only`（仅以 root 安装 bubblewrap 软件包，不再附带其他软件包、`session.linger`、Windows git `safe.directory` 或 scope/缓存清理；供侧边栏「安装 bubblewrap」与 `status?action=install` 使用）、`--bundle <path>`（配 `--redact` 脱敏）、`--locale <tag>`、`--yes`、`--read-only`、`--wsl <path>`、`--cmd <path>`（其中 `.mjs` 结尾作为 Node 测试替身运行）。裁决合同与错误码对照见 [DIAGNOSTICS.zh.md](DIAGNOSTICS.zh.md)。
-- **「设置 → WSL 环境」页面**：通过 `GET /api/wsl-env/status` 呈现快检摘要与 `?distro=<name>&full=1` 完整只读诊断；发现残留 scope 或损坏缓存后解锁一键 `--fix-owned` 修复（`POST`）及按行/全部清理本地结果（`DELETE` 仅清 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，不触发探测）。页面加载时仅在后台复核运行中发行版（不覆写完整诊断/修复记录）。顶部「插件版本」卡片通过 `/api/wsl-env/plugin-update` 查看版本并确认触发宿主 `updateBundle` 一键升级。
+- **「设置 → WSL 环境」页面**：通过 `GET /api/wsl-env/status` 呈现快检摘要与 `?distro=<name>&full=1` 完整只读诊断；发现残留 scope 或损坏缓存后解锁一键 `--fix-owned` 修复（`POST`）及按行/全部清理本地结果（`DELETE` 仅清 `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`，不触发探测）。Electron 运行环境准备失败时，健康区域提供一键「重试下载」（`POST ?action=runtime-retry&distro=<name>`，JSON `content-type` 必需）和镜像源提示（`electronSource` 配置行一键复制，含 SHA-256 校验仍生效的说明）。页面加载时仅在后台复核运行中发行版（不覆写完整诊断/修复记录）。顶部「插件版本」卡片通过 `/api/wsl-env/plugin-update` 查看版本并确认触发宿主 `updateBundle` 一键升级。
 
 如需直接确认某项配置是否生效，查看当前 profile 的 `cordis.patch.yml` 与桌面端 Plugins 页面即可；也可使用 `scripts/bootstrap.sh <distro>` 检查前置工具依赖。
 

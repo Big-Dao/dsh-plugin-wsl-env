@@ -35,6 +35,9 @@ import type { RuntimePreparationEvent } from "./environment-diagnostics.js";
 /** Execution runtime that hosts the WSL daemon process. */
 export type DaemonRuntime = "node" | "electron";
 
+/** Official GitHub Electron release download base used when no mirror is configured. */
+export const DEFAULT_ELECTRON_DOWNLOAD_SOURCE = "https://github.com/electron/electron/releases/download";
+
 /** Known official Electron Linux archives with V8 15.2.124.45-electron.0 (DSH Electron 44.11.5). */
 const PINNED_ELECTRON_SHA256: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "44.11.5": {
@@ -84,7 +87,7 @@ export function managedElectronBuildForArch(
 }
 
 /** Official Electron release archive URL for one build. */
-export function managedElectronDownloadUrl(build: ManagedElectronBuild, source = "https://github.com/electron/electron/releases/download"): string {
+export function managedElectronDownloadUrl(build: ManagedElectronBuild, source = DEFAULT_ELECTRON_DOWNLOAD_SOURCE): string {
   return `${source.replace(/\/+$/u, "")}/v${build.version}/electron-v${build.version}-${build.target}.zip`;
 }
 

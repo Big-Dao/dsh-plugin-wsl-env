@@ -214,6 +214,8 @@ export interface RemoteWorkspaceHealth {
     hosts: string[];
     /** Latest managed Electron preparation event per distro. */
     runtime: RuntimePreparationEvent[];
+    /** Active Electron download base URL (shown with mirror hints on download failure). */
+    electronSource?: string;
     /** Root filesystem routing is available for placeholder workspaces. */
     fileBridge: boolean;
     /** Bound official execution-host tools can be selected and assigned. */
@@ -284,6 +286,11 @@ export interface StatusHandlerOptions {
     providers?: () => readonly TakeoverSnapshot[];
     /** Optional live experimental remote-workspace health, added only when wired. */
     remoteWorkspaces?: () => RemoteWorkspaceHealth;
+    /** Retry preparing one distro's daemon runtime through `wslEnvironmentRuntime.prepare`. */
+    retryRuntime?: (distro: string) => Promise<{
+        ok: boolean;
+        error?: string;
+    }>;
 }
 /**
  * Build the route handler.

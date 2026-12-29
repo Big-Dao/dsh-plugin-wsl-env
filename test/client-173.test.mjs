@@ -11,6 +11,7 @@ import { readAccess, writeAccess, writeWslConsent } from "../client/access-store
 import { createWslPanel } from "../client/panel.js";
 import { installRemoteWorkspaceDisplay, localToRemotePath, remoteToLocalPath } from "../client/remote-workspace-display.js";
 import { createWindowsPathStore, createWindowsPathsPreview } from "../client/windows-paths.js";
+import { dictFor, renderTemplate } from "../client/i18n.js";
 import { createHookRuntime } from "./react-hook-runtime.mjs";
 
 const WSL = "\\\\wsl.localhost\\Ubuntu\\home\\you\\proj";
@@ -948,5 +949,196 @@ test("access prompt blocks dismissal while busy and a stale resolution cannot cl
     accessPrompt.set(null);
     if (previousDocument === undefined) delete globalRecord.document;
     else globalRecord.document = previousDocument;
+  }
+});
+
+/** @type {(key: string, params?: Record<string, unknown>) => string} */
+const panelEnT = (key, params) => renderTemplate(dictFor("en"), key, params);
+
+const failedRuntimeHealth = (/** @type {Record<string, unknown>} */ extra = {}) => ({
+  hosts: ["wsl-Ubuntu"],
+  runtime: [{ distro: "Ubuntu", phase: "error", message: "connect ETIMEDOUT 140.82.116.3:443", timestamp: 1 }],
+  electronSource: "https://github.com/electron/electron/releases/download",
+  fileBridge: false,
+  toolBridge: false,
+  workspaceChanges: [],
+  ...extra,
+});
+
+/**
+ * @param {(input: unknown, init?: { method?: string, headers?: Record<string, string> }) => Promise<Response>} fetchImpl
+ */
+const mountRuntimePanel = async (fetchImpl) => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {typeof fetch} */ (fetchImpl);
+  const react = makeReact();
+  const WslPanel = createWslPanel(react, makePanelUi(react), { useTranslate: () => panelEnT });
+  const base = makeSettings();
+  const ctx = makePanelCtx({ "remote:settings": base.settings });
+  const panel = mountComponent(WslPanel, { ctx, modeStore: modeStoreStub });
+  await panel.settle(30);
+  return {
+    panel,
+    restore: () => { panel.unmount(); globalThis.fetch = previousFetch; },
+  };
+};
+
+/**
+ * @param {unknown} tree - rendered tree.
+ * @param {string} label - button label.
+ */
+const clickLabelled = (tree, label) => {
+  const found = buttonByLabel(tree, label);
+  const handler = found?.props?.["onClick"];
+  assert.equal(typeof handler, "function", `button ${label} has an onClick handler`);
+  /** @type {() => void} */ (handler)();
+};
+
+/**
+ * @param {unknown} tree - rendered tree.
+ * @param {string} label - button label.
+ */
+const buttonPropsOf = (tree, label) => {
+  const found = buttonByLabel(tree, label);
+  assert.ok(found?.props !== undefined, `button ${label} rendered`);
+  return found.props;
+};
+
+test("panel renders failed Electron runtime error and mirror hint, and retry updates busy state and result", async () => {
+  const deferred = /** @type {{ promise: Promise<Response>, resolve: (value: Response) => void }} */ (createDeferred());
+  /** @type {Array<{ url: string, method?: string, contentType?: string }>} */
+  const posts = [];
+  const { panel, restore } = await mountRuntimePanel(async (input, init) => {
+    const url = typeof input === "string" ? input : String(input);
+    if (url.startsWith("/api/wsl-env/status?action=runtime-retry")) {
+      posts.push({ url, method: init?.method, contentType: init?.headers?.["content-type"] });
+      return deferred.promise;
+    }
+    if (url === "/api/wsl-env/status") {
+      return jsonResponse({ distros: ["Ubuntu"], cached: [], running: [], remoteWorkspaces: failedRuntimeHealth() });
+    }
+    return jsonResponse({});
+  });
+  try {
+    let text = textsOf(panel.current()).join(" ");
+    assert.ok(text.includes("connect ETIMEDOUT 140.82.116.3:443"), "runtime error detail is visible");
+    assert.ok(text.includes("https://npmmirror.com/mirrors/electron"), "mirror example URL is shown in hint");
+    assert.ok(text.includes("https://github.com/electron/electron/releases/download"), "current download source is shown");
+    assert.ok(buttonByLabel(panel.current(), "Retry download") !== undefined);
+    clickLabelled(panel.current(), "Retry download");
+    await panel.settle(10);
+    assert.equal(buttonPropsOf(panel.current(), "Retrying…").disabled, true);
+    assert.deepEqual(posts, [{
+      url: "/api/wsl-env/status?action=runtime-retry&distro=Ubuntu",
+      method: "POST",
+      contentType: "application/json",
+    }]);
+
+    deferred.resolve(jsonResponse({
+      ok: true,
+      remoteWorkspaces: failedRuntimeHealth({ runtime: [{ distro: "Ubuntu", phase: "ready", timestamp: 2 }] }),
+    }));
+    await panel.settle(30);
+    text = textsOf(panel.current()).join(" ");
+    assert.ok(text.includes("Ubuntu ready"), "ready runtime appears after successful retry");
+    assert.equal(buttonByLabel(panel.current(), "Retry download"), undefined);
+    assert.ok(findElement(panel.current(), (el) => el.props?.role === "status") !== undefined, "ok notice rendered with role=status");
+  } finally {
+    restore();
+  }
+});
+
+test("panel retry domain failure and network throw keep retry usable and clear busy flag; unmount-safe", async () => {
+  let mode = "domain";
+  const { panel, restore } = await mountRuntimePanel(async (input) => {
+    const url = typeof input === "string" ? input : String(input);
+    if (url.startsWith("/api/wsl-env/status?action=runtime-retry")) {
+      if (mode === "domain") return jsonResponse({ ok: false, error: "GitHub still unreachable" });
+      throw new Error("network offline");
+    }
+    if (url === "/api/wsl-env/status") return jsonResponse({ distros: ["Ubuntu"], cached: [], running: [], remoteWorkspaces: failedRuntimeHealth() });
+    return jsonResponse({});
+  });
+  try {
+    clickLabelled(panel.current(), "Retry download");
+    await panel.settle(30);
+    assert.equal(buttonPropsOf(panel.current(), "Retry download").disabled, false, "busy flag cleared after domain failure");
+    let alertBox = findElement(panel.current(), (el) => el.props?.role === "alert");
+    assert.ok(textsOf(alertBox).join(" ").includes("GitHub still unreachable"));
+
+    mode = "network";
+    clickLabelled(panel.current(), "Retry download");
+    await panel.settle(30);
+    alertBox = findElement(panel.current(), (el) => el.props?.role === "alert");
+    assert.ok(textsOf(alertBox).join(" ").includes("network offline"), "network throw message reaches notice");
+
+    // Click and immediately unmount before resolution settles: alive guard skips setState.
+    mode = "domain";
+    clickLabelled(panel.current(), "Retry download");
+    panel.unmount();
+  } finally {
+    restore();
+  }
+});
+
+test("panel renders non-error runtime phases, MB progress and none fallbacks without retry controls", async () => {
+  const { panel, restore } = await mountRuntimePanel(async (input) => {
+    const url = typeof input === "string" ? input : String(input);
+    if (url === "/api/wsl-env/status") {
+      return jsonResponse({
+        distros: ["Ubuntu"],
+        cached: [],
+        running: [],
+        remoteWorkspaces: {
+          hosts: [],
+          runtime: [
+            { distro: "Ubuntu", phase: "downloading", loadedBytes: 10 * 1048576, totalBytes: 220 * 1048576 },
+            { distro: "Debian", phase: "ready", message: 123 },
+          ],
+          fileBridge: true,
+          toolBridge: false,
+          workspaceChanges: [],
+        },
+      });
+    }
+    return jsonResponse({});
+  });
+  try {
+    const text = textsOf(panel.current()).join(" ");
+    assert.ok(text.includes("Ubuntu downloading (10 MB)"), "download progress MB shown");
+    assert.ok(text.includes("Debian ready"), "non-downloading row stays compact");
+    assert.equal(buttonByLabel(panel.current(), "Retry download"), undefined);
+    assert.ok(!text.includes("https://npmmirror.com/mirrors/electron"), "mirror hint hidden unless a runtime failed");
+  } finally {
+    restore();
+  }
+
+  // Error entry without message, with empty electronSource -> default source fallback, message div omitted.
+  const withoutMessage = await mountRuntimePanel(async (input) => {
+    const url = typeof input === "string" ? input : String(input);
+    if (url === "/api/wsl-env/status") return jsonResponse({ distros: [], cached: [], running: [], remoteWorkspaces: { hosts: [], runtime: [{ distro: "D", phase: "error" }], electronSource: "", fileBridge: false, toolBridge: false, workspaceChanges: [] } });
+    return jsonResponse({});
+  });
+  try {
+    const text = textsOf(withoutMessage.panel.current()).join(" ");
+    assert.ok(text.includes("https://github.com/electron/electron/releases/download"), "empty electronSource falls back to official source");
+    assert.ok(buttonByLabel(withoutMessage.panel.current(), "Retry download") !== undefined);
+  } finally {
+    withoutMessage.restore();
+  }
+
+  // Empty runtime and non-array runtime fall back to none label.
+  for (const runtime of [[], undefined]) {
+    const empty = await mountRuntimePanel(async (input) => {
+      const url = typeof input === "string" ? input : String(input);
+      if (url === "/api/wsl-env/status") return jsonResponse({ distros: [], cached: [], running: [], remoteWorkspaces: { hosts: [], runtime, fileBridge: false, toolBridge: false, workspaceChanges: [] } });
+      return jsonResponse({});
+    });
+    try {
+      assert.ok(textsOf(empty.panel.current()).join(" ").includes("none"));
+      assert.equal(buttonByLabel(empty.panel.current(), "Retry download"), undefined);
+    } finally {
+      empty.restore();
+    }
   }
 });

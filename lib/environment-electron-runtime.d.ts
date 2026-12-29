@@ -16,6 +16,8 @@
 import type { RuntimePreparationEvent } from "./environment-diagnostics.js";
 /** Execution runtime that hosts the WSL daemon process. */
 export type DaemonRuntime = "node" | "electron";
+/** Official GitHub Electron release download base used when no mirror is configured. */
+export declare const DEFAULT_ELECTRON_DOWNLOAD_SOURCE = "https://github.com/electron/electron/releases/download";
 /** One official Electron Linux archive used as the Linux daemon runtime. */
 export interface ManagedElectronBuild {
     readonly version: string;

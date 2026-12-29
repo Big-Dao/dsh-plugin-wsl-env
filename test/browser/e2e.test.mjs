@@ -1767,6 +1767,69 @@ test("the policy card toggles allowDevices KVM with risk note, confirmation, and
   }
 });
 
+test("the panel surfaces Electron download failure with mirror hint, busy retry, failure notice, and successful retry", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["panel"],
+      locale: "en",
+      paths: [],
+      status: {
+        distros: ["Ubuntu"],
+        cached: [],
+        running: [],
+        remoteWorkspaces: {
+          hosts: ["wsl-Ubuntu"],
+          runtime: [{ distro: "Ubuntu", phase: "error", message: "connect ETIMEDOUT 140.82.116.3:443", timestamp: 1 }],
+          electronSource: "https://github.com/electron/electron/releases/download",
+          fileBridge: false,
+          toolBridge: false,
+          workspaceChanges: [],
+        },
+      },
+      runtimeRetryDelayMs: 180,
+      runtimeRetries: [
+        { ok: false, error: "still offline from mirror too" },
+        {
+          ok: true,
+          remoteWorkspaces: {
+            hosts: ["wsl-Ubuntu"],
+            runtime: [{ distro: "Ubuntu", phase: "ready", timestamp: 2 }],
+            electronSource: "https://github.com/electron/electron/releases/download",
+            fileBridge: true,
+            toolBridge: false,
+            workspaceChanges: [],
+          },
+        },
+      ],
+    });
+
+    await page.getByText(/connect ETIMEDOUT 140\.82\.116\.3:443/).waitFor({ state: "visible" });
+    await page.getByText(/https:\/\/npmmirror\.com\/mirrors\/electron/).first().waitFor({ state: "visible" });
+    await page.locator('button[title="electronSource: https://npmmirror.com/mirrors/electron"]').waitFor({ state: "visible" });
+
+    await page.getByRole("button", { name: "Retry download", exact: true }).click();
+    const busy = page.getByRole("button", { name: "Retrying…", exact: true });
+    await busy.waitFor({ state: "visible" });
+    assert.equal(await busy.isDisabled(), true, "retry button is disabled while the download retry is running");
+
+    await page.locator('[role="alert"]').filter({ hasText: "still offline from mirror too" }).first().waitFor({ state: "visible" });
+    const retryAgain = page.getByRole("button", { name: "Retry download", exact: true });
+    await retryAgain.waitFor({ state: "visible" });
+    assert.equal(await retryAgain.isDisabled(), false, "retry button is usable again after failure");
+
+    await retryAgain.click();
+    await page.getByText(/Ubuntu ready/).first().waitFor({ state: "visible" });
+    assert.equal(await page.getByText(/connect ETIMEDOUT 140\.82\.116\.3:443/).count(), 0, "error box cleared after successful retry");
+
+    const retryPosts = (await calls(page)).fetches.filter((entry) => entry.url.includes("action=runtime-retry"));
+    assert.equal(retryPosts.length, 2);
+    assert.ok(retryPosts.every((entry) => entry.method === "POST" && entry.url.includes("distro=Ubuntu")));
+  } finally {
+    await page.close();
+  }
+});
+
 test("the browser creates a Layer B placeholder when a WSL folder is added through workspaces.create", async () => {
   const page = await open();
   try {

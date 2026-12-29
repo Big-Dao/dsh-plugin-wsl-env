@@ -63,6 +63,7 @@ import { digestReport, sectionOf, type DoctorDigest, type DoctorReportLike } fro
 import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam, mergeSessionModeSeam } from "./doctor-live.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots, type RuntimePreparationEvent, type WorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
+import { DEFAULT_ELECTRON_DOWNLOAD_SOURCE } from "./environment-electron-runtime.js";
 import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
 
@@ -232,6 +233,8 @@ export interface RemoteWorkspaceHealth {
   hosts: string[];
   /** Latest managed Electron preparation event per distro. */
   runtime: RuntimePreparationEvent[];
+  /** Active Electron download base URL (shown with mirror hints on download failure). */
+  electronSource?: string;
   /** Root filesystem routing is available for placeholder workspaces. */
   fileBridge: boolean;
   /** Bound official execution-host tools can be selected and assigned. */
@@ -365,6 +368,8 @@ export interface StatusHandlerOptions {
   providers?: () => readonly TakeoverSnapshot[];
   /** Optional live experimental remote-workspace health, added only when wired. */
   remoteWorkspaces?: () => RemoteWorkspaceHealth;
+  /** Retry preparing one distro's daemon runtime through `wslEnvironmentRuntime.prepare`. */
+  retryRuntime?: (distro: string) => Promise<{ ok: boolean, error?: string }>;
 }
 
 /**
@@ -735,8 +740,38 @@ const run = async (
     }
     const repair = request.method === "POST";
     const action = url.searchParams.get("action") ?? "owned";
-    if (repair && action !== "owned" && action !== "install" && action !== "system") {
+    if (repair && action !== "owned" && action !== "install" && action !== "system" && action !== "runtime-retry") {
       return json({ error: t("statusUnknownAction", { action }) }, 400);
+    }
+    if (repair && action === "runtime-retry") {
+      // Reuses wslEnvironmentRuntime.prepare's per-distro single-flight: the
+      // shared attempt runs without this HTTP caller's signal, so closing the
+      // browser tab never aborts a half-downloaded 220 MB Electron archive for
+      // another caller. Never lists distros or runs the doctor here.
+      if (requested === null || requested.trim() === "") {
+        return json({ error: t("statusRepairNeedsDistro", {}) }, 400);
+      }
+      let ok = false;
+      let failure: string | undefined;
+      if (options.retryRuntime === undefined) {
+        failure = "runtime preparation service is not configured on this Host (environment-wsl-config is not mounted)";
+      } else {
+        try {
+          const outcome = await options.retryRuntime(requested);
+          if (outcome.ok === true) {
+            ok = true;
+          } else {
+            failure = outcome.error ?? "runtime preparation failed";
+          }
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+        }
+      }
+      return json({
+        ok,
+        ...(failure !== undefined ? { error: failure } : {}),
+        ...(options.remoteWorkspaces === undefined ? {} : { remoteWorkspaces: options.remoteWorkspaces() }),
+      });
     }
     const refresh = url.searchParams.get("refresh") === "1";
     let names: string[];
@@ -814,12 +849,15 @@ export function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth
   const hosts = typeof registry?.list === "function" ? (registry.list as () => Array<{ handle?: unknown }>)().map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-")) : [];
   const fs = optionalService(ctx, "fs");
   const policy = optionalService(ctx, "execHostPolicy");
+  const runtimeService = optionalService(ctx, "wslEnvironmentRuntime");
+  const configuredSource = typeof runtimeService?.electronSource === "string" ? runtimeService.electronSource.trim() : "";
   const toolBridge = typeof policy?.currentHost === "function"
     && typeof policy.setAllowedHosts === "function"
     && typeof policy.setCurrentHost === "function";
   return {
     hosts,
     runtime: runtimePreparationSnapshots(),
+    electronSource: configuredSource.length > 0 ? configuredSource : DEFAULT_ELECTRON_DOWNLOAD_SOURCE,
     fileBridge: hosts.length > 0 && typeof fs?.listDir === "function" && typeof fs?.resolve === "function",
     toolBridge,
     workspaceChanges: workspaceChangesDiagnosticSnapshots(),
@@ -856,6 +894,19 @@ export function apply(ctx: StatusContext, config: StatusConfig = {}): void {
     if (connection === undefined) return;
     const statusOptions = optionsFor(config, () => takeoverSnapshot(ctx));
     statusOptions.remoteWorkspaces = () => remoteWorkspaceHealth(ctx);
+    statusOptions.retryRuntime = async (distro) => {
+      const service = optionalService(scope, "wslEnvironmentRuntime");
+      const prepare = service?.prepare;
+      if (typeof prepare !== "function") {
+        return { ok: false, error: "wslEnvironmentRuntime service is not available (environment-wsl-config row is not mounted)" };
+      }
+      try {
+        await (prepare as (target: string) => Promise<unknown>).call(service, distro);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    };
     const handler = createStatusHandler(statusOptions);
     const dispose = connection.fetch.register({
       path: STATUS_PATH,

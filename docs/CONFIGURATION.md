@@ -170,7 +170,7 @@ Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `env
 | `electronPath` | `''` | Preinstalled Linux Electron binary path inside the distro; empty provisions the pinned release. |
 | `electronVersion` | `''` | Override the pinned Electron version when bootstrapping. |
 | `electronSha256` | `''` | Expected SHA-256 hex digest when overriding Electron version or mirror. |
-| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron release download base URL. |
+| `electronSource` | `https://github.com/electron/electron/releases/download` | Electron release download base URL (the ~220 MB first-download Linux Electron zip is fetched by the Host from `BASE/v<version>/electron-v<version>-<target>.zip` under this base). May point to a mirror base with the same directory layout (for example `https://npmmirror.com/mirrors/electron`); restart DSH after editing. The archive SHA-256 (pinned or `electronSha256`) is always verified, so a mirror cannot substitute bytes. When the first download fails, the **Settings → WSL Environment** live-health region shows the error detail, a one-click **Retry download** button (`POST /api/wsl-env/status?action=runtime-retry&distro=<name>`, single-flighted through `wslEnvironmentRuntime`), the current source and a copyable `electronSource` mirror config line. |
 | `writableRoots` | `[]` | Extra writable directories for the outer `bwrap` and `execHosts.define()` (synced with `wsl-shell` / `wsl-fs` / `sandbox-wsl`). |
 | `writableRootsByDistro` | `{}` | Per-distro overrides of `writableRoots` (an empty list grants nothing extra in that distro). |
 | `readonlySubpaths` | `[]` | Physical Linux subpaths inside the workspace or writable roots re-bound read-only with `--ro-bind` under `workspace-write`. |
@@ -1127,7 +1127,7 @@ The standalone **Settings → WSL Environment** page renders the same quick dige
 `GET /api/wsl-env/status`; `?distro=<name>&full=1` runs a full read-only
 diagnosis. When it finds repairable plugin-owned state, a separate `POST` to
 the same route runs `--fix-owned`, sweeping stale session scopes or purging a
-broken agent cache, then re-verifies both. Each row states when the check ran, its source (manual or background) and its
+broken agent cache, then re-verifies both. When the managed Electron runtime preparation is in `error`, the live-health block shows a one-click **Retry download** (`POST ?action=runtime-retry&distro=<name>`, requires `application/json`) with a mirror-source hint and copyable `electronSource` config line. Each row states when the check ran, its source (manual or background) and its
 result structure (per-status totals and per-section tallies). The last result
 per distro is stored at `$DSH_HOME/cache/dsh-plugin-wsl-env/status.json`
 (`~/.dsh/...` when the host names no home), so a page reload or app restart

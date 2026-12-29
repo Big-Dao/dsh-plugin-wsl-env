@@ -300,6 +300,15 @@
     "remoteHealth.none": "none",
     "remoteHealth.available": "available",
     "remoteHealth.unavailable": "unavailable",
+    "remoteHealth.failedTitle": "Electron runtime preparation failed in {distro}",
+    "remoteHealth.retry": "Retry download",
+    "remoteHealth.retrying": "Retrying…",
+    "remoteHealth.sourceLabel": "Download source: {source}",
+    "remoteHealth.mirrorHint": "The Linux Electron archive (~220 MB) downloads from the Host to {source} by default. Click Retry download to try again (already verified cache entries are reused, and archive SHA-256 is always checked). If the Host cannot reach GitHub Releases reliably, set electronSource on the environment-wsl-config row in cordis.patch.yml to a mirror base with the layout BASE/v<version>/electron-v<version>-linux-<arch>.zip (for example the npmmirror base below), then restart DSH. Integrity still uses the pinned or electronSha256 SHA-256, so a mirror cannot substitute different archive bytes.",
+    "remoteHealth.mirrorExampleLabel": "Mirror config line to paste into environment-wsl-config config (restart DSH after editing):",
+    "remoteHealth.retryOk": "Runtime retry succeeded for {distro}; the runtime is ready.",
+    "remoteHealth.retryFailed": "Runtime retry failed for {distro}: {detail}",
+    "remoteHealth.unknownError": "unknown error",
     "hint.emptyInstallGuide": "No Linux distro is available yet. Install one in Windows PowerShell or Command Prompt (e.g. wsl --install), then click Refresh above.",
     "hint.internalSkipped": "Automatically hidden internal helper distro(s) not meant for workspaces (such as Docker Desktop): {names}.",
     "onboarding.summary": "First-time setup guide (3 steps)",
@@ -823,6 +832,15 @@
     "remoteHealth.none": "无",
     "remoteHealth.available": "可用",
     "remoteHealth.unavailable": "不可用",
+    "remoteHealth.failedTitle": "发行版 {distro} 的 Electron 运行环境准备失败",
+    "remoteHealth.retry": "重试下载",
+    "remoteHealth.retrying": "重试中…",
+    "remoteHealth.sourceLabel": "当前下载源：{source}",
+    "remoteHealth.mirrorHint": "Linux Electron 压缩包（约 220 MB）默认由宿主从 {source} 下载。点击「重试下载」可立即重试（已校验的缓存会复用，且始终校验压缩包 SHA-256）。若宿主网络访问 GitHub Releases 不稳定，可在当前 profile 的 cordis.patch.yml 中把 environment-wsl-config 行的 electronSource 改为符合 BASE/v<version>/electron-v<version>-linux-<arch>.zip 目录结构的镜像基址（例如下方 npmmirror 地址），重启 DSH 后生效。文件完整性仍按内置或 electronSha256 的 SHA-256 校验，镜像站无法替换压缩包内容。",
+    "remoteHealth.mirrorExampleLabel": "可复制粘贴到 environment-wsl-config config 下的镜像配置行（修改后需重启 DSH）：",
+    "remoteHealth.retryOk": "{distro} 的运行环境重试成功，已就绪。",
+    "remoteHealth.retryFailed": "{distro} 的运行环境重试失败：{detail}",
+    "remoteHealth.unknownError": "未知错误",
     "hint.emptyInstallGuide": "请先在 Windows PowerShell 或命令提示符中安装 Linux 发行版（例如运行：wsl --install），完成后点击上方“刷新”。",
     "hint.internalSkipped": "已自动隐藏非工作区用途的内部专用发行版（如 Docker Desktop）：{names}。",
     "onboarding.summary": "首次上手引导（3 步）",
@@ -3857,6 +3875,72 @@
 
   // client/panel.js
   var isVisibleMigrationState = (state) => state !== void 0 && state !== "not-needed" && state !== "not-applicable";
+  var DEFAULT_ELECTRON_SOURCE = "https://github.com/electron/electron/releases/download";
+  var MIRROR_CONFIG_LINE = "electronSource: https://npmmirror.com/mirrors/electron";
+  var runtimeRowsOf = (value) => {
+    if (!Array.isArray(value)) return [];
+    const rows = [];
+    for (const entry of value) {
+      if (entry === null || typeof entry !== "object") continue;
+      const record = (
+        /** @type {Record<string, unknown>} */
+        entry
+      );
+      rows.push({
+        distro: typeof record.distro === "string" ? record.distro : String(record.distro ?? "default"),
+        phase: typeof record.phase === "string" ? record.phase : "unknown",
+        ...typeof record.loadedBytes === "number" && Number.isFinite(record.loadedBytes) ? { loadedBytes: record.loadedBytes } : {},
+        ...typeof record.message === "string" && record.message.length > 0 ? { message: record.message } : {}
+      });
+    }
+    return rows;
+  };
+  var runtimeSummaryText = (row) => row.phase === "downloading" && row.loadedBytes !== void 0 ? `${row.distro} ${row.phase} (${Math.round(row.loadedBytes / 1048576)} MB)` : `${row.distro} ${row.phase}`;
+  var renderRuntimeHealthBlock = (h, t, { Btn, CopyBtn }, health, retryBusy, onRetry) => {
+    const rows = runtimeRowsOf(health?.runtime);
+    const source = typeof health?.electronSource === "string" && health.electronSource.trim().length > 0 ? health.electronSource : DEFAULT_ELECTRON_SOURCE;
+    const summary = rows.length > 0 ? rows.map(runtimeSummaryText).join(", ") : t("remoteHealth.none");
+    return h(
+      "div",
+      null,
+      h("div", null, `${t("remoteHealth.runtime")}: ${summary}`),
+      rows.filter((row) => row.phase === "error").map((row) => {
+        const busy = retryBusy[row.distro] === true;
+        return h(
+          "div",
+          { key: `runtime-error-${row.distro}`, role: "alert", style: { ...styles.migrationAlert, marginTop: 6 } },
+          h("div", { style: { fontWeight: 600, marginBottom: 4 } }, t("remoteHealth.failedTitle", { distro: row.distro })),
+          row.message !== void 0 ? h("div", { style: { marginBottom: 6, wordBreak: "break-word" } }, row.message) : null,
+          h(
+            "div",
+            { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+            h(Btn, {
+              label: busy ? t("remoteHealth.retrying") : t("remoteHealth.retry"),
+              small: true,
+              primary: true,
+              disabled: busy,
+              onClick: () => {
+                onRetry(row.distro);
+              }
+            }),
+            h("span", { style: { wordBreak: "break-all" } }, t("remoteHealth.sourceLabel", { source }))
+          ),
+          h(
+            "div",
+            { role: "note", style: { ...styles.policyWarnBox, marginTop: 6 } },
+            h("div", null, t("remoteHealth.mirrorHint", { source })),
+            h("div", { style: { marginTop: 4 } }, t("remoteHealth.mirrorExampleLabel")),
+            h(
+              "div",
+              { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 2 } },
+              h("code", { style: { wordBreak: "break-all" } }, MIRROR_CONFIG_LINE),
+              h(CopyBtn, { text: MIRROR_CONFIG_LINE, t })
+            )
+          )
+        );
+      })
+    );
+  };
   function shouldShowMigrationCard(migration, modeData) {
     if (migration.phase === "error") return true;
     if (migration.data !== null && migration.data.ok !== true) return true;
@@ -3927,8 +4011,12 @@
       );
       const [migrationExpanded, setMigrationExpanded] = useState(false);
       const [remoteHealth, setRemoteHealth] = useState(
-        /** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
+        /** @type {{ hosts?: unknown, runtime?: unknown, electronSource?: string, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */
         null
+      );
+      const [runtimeRetry, setRuntimeRetry] = useState(
+        /** @type {Record<string, boolean>} */
+        {}
       );
       const alive = useRef(true);
       const requestSeq = useRef(
@@ -3963,6 +4051,33 @@
           setAccessPaths(current.ok === true ? current.paths : []);
         } catch {
           if (alive.current) setAccessPaths([]);
+        }
+      };
+      const retryElectronRuntime = async (distro) => {
+        setRuntimeRetry((previous2) => ({ ...previous2, [distro]: true }));
+        try {
+          const answer = await statusRequest(`?action=runtime-retry&distro=${encodeURIComponent(distro)}`, "POST", t);
+          if (!alive.current) return;
+          if (answer.remoteWorkspaces !== void 0 && answer.remoteWorkspaces !== null) {
+            setRemoteHealth(answer.remoteWorkspaces);
+          }
+          if (answer.ok === true) {
+            setNotice({ kind: "ok", text: t("remoteHealth.retryOk", { distro }) });
+          } else {
+            const detail = typeof answer.error === "string" && answer.error.length > 0 ? answer.error : t("remoteHealth.unknownError");
+            setNotice({ kind: "error", text: t("remoteHealth.retryFailed", { distro, detail }) });
+          }
+        } catch (error) {
+          if (!alive.current) return;
+          setNotice({ kind: "error", text: t("remoteHealth.retryFailed", { distro, detail: messageOf(error) }) });
+        } finally {
+          if (alive.current) {
+            setRuntimeRetry((previous2) => {
+              const next = { ...previous2 };
+              delete next[distro];
+              return next;
+            });
+          }
         }
       };
       const loadPlugin = async (refresh = false) => {
@@ -4402,7 +4517,9 @@
               { style: { marginTop: 12, padding: "10px 12px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, fontSize: 12.5 }, role: "region", "aria-label": t("remoteHealth.title") },
               h("div", { style: { fontWeight: 600, marginBottom: 6 } }, t("remoteHealth.title")),
               h("div", null, `${t("remoteHealth.hosts")}: ${Array.isArray(remoteHealth.hosts) && remoteHealth.hosts.length > 0 ? remoteHealth.hosts.join(", ") : t("remoteHealth.none")}`),
-              h("div", null, `${t("remoteHealth.runtime")}: ${Array.isArray(remoteHealth.runtime) && remoteHealth.runtime.length > 0 ? remoteHealth.runtime.map((entry) => `${String(entry.distro)} ${String(entry.phase)}`).join(", ") : t("remoteHealth.none")}`),
+              renderRuntimeHealthBlock(h, t, { Btn, CopyBtn }, remoteHealth, runtimeRetry, (distro) => {
+                void retryElectronRuntime(distro);
+              }),
               h("div", null, `${t("remoteHealth.fileBridge")}: ${remoteHealth.fileBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")} · ${t("remoteHealth.toolBridge")}: ${remoteHealth.toolBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")}`),
               Array.isArray(remoteHealth.workspaceChanges) && remoteHealth.workspaceChanges.length > 0 ? h("div", { style: { marginTop: 6, wordBreak: "break-word" } }, `${t("remoteHealth.changes")}: ${remoteHealth.workspaceChanges.map((entry) => `${String(entry.sessionId)} → ${String(entry.stage)}${typeof entry.error === "string" ? ` (${entry.error})` : ""}`).join(" | ")}`) : null
             ),

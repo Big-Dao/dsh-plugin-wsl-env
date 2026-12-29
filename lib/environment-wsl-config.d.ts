@@ -167,6 +167,8 @@ export interface WslConfigDiscoveryController {
 }
 /** Runtime preparation interface shared with the remote-workspace flow. */
 export interface WslEnvironmentRuntimeService {
+    /** Active Electron archive download base URL (shown with mirror hints on failure). */
+    electronSource?: string;
     /**
      * Prepare and verify the daemon runtime for a distro. Progress is published
      * through runtimePreparationSnapshots(); concurrent calls for one distro

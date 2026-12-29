@@ -117,10 +117,11 @@ interface ClientStatusBase {
 }
 
 interface ClientStatusReply extends ClientStatusBase {
+  ok?: boolean;
   distros?: string[];
   internalDistros?: string[];
   running?: string[];
-  remoteWorkspaces?: { hosts?: unknown[]; runtime?: unknown[]; fileBridge?: boolean; toolBridge?: boolean; workspaceChanges?: unknown[] };
+  remoteWorkspaces?: { hosts?: unknown[]; runtime?: unknown[]; electronSource?: string; fileBridge?: boolean; toolBridge?: boolean; workspaceChanges?: unknown[] };
   cleared?: number;
   counts?: DistroStatusView["counts"];
 }

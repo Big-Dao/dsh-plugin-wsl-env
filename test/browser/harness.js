@@ -532,8 +532,16 @@ const render = (config = {}) => {
         statusFailuresRemaining -= 1;
         return json({ error: "status unavailable" }, 503);
       }
+      const parsedStatusUrl = new URL(url, "http://harness");
       const method = String(init.method ?? "GET").toUpperCase();
-      const distro = new URL(url, "http://harness").searchParams.get("distro");
+      const distro = parsedStatusUrl.searchParams.get("distro");
+      if (method === "POST" && parsedStatusUrl.searchParams.get("action") === "runtime-retry") {
+        if (typeof config.runtimeRetryDelayMs === "number") {
+          await new Promise((resolve) => setTimeout(resolve, config.runtimeRetryDelayMs));
+        }
+        const queued = Array.isArray(config.runtimeRetries) ? config.runtimeRetries.shift() : undefined;
+        return json(queued ?? config.runtimeRetry ?? { ok: true });
+      }
       // A DELETE clears the stored verdict; a POST is the explicit repair; a
       // GET with full=1 is a read-only full doctor; other GETs check or list.
       if (method === "DELETE") {

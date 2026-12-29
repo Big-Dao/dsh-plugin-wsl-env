@@ -872,3 +872,157 @@ await check("remote workspace health only accepts a complete execHostPolicy brid
   const none = remoteWorkspaceHealth({ get: () => undefined });
   assert.equal(none.toolBridge, false);
 });
+
+await check("POST ?action=runtime-retry is CSRF-guarded, validates distro, delegates without doctor probes, and returns fresh runtime snapshots", async () => {
+  /** @type {string[]} */
+  const retryCalls = [];
+  /** @type {import("../lib/status.js").RemoteWorkspaceHealth} */
+  let health = {
+    hosts: [],
+    runtime: [{ distro: "Ubuntu", phase: "error", message: "offline", timestamp: 1 }],
+    electronSource: "https://npmmirror.com/mirrors/electron",
+    fileBridge: false,
+    toolBridge: false,
+    workspaceChanges: [],
+  };
+  let distroReads = 0;
+  const { handler, calls } = handlerFor({
+    distros: async () => { distroReads += 1; return DISTROS; },
+    retryRuntime: async (/** @type {string} */ distro) => {
+      retryCalls.push(distro);
+      health = { ...health, runtime: [{ distro, phase: "ready", timestamp: 2 }] };
+      return { ok: true };
+    },
+    remoteWorkspaces: () => health,
+  });
+
+  const csrf = await handler(new Request(`http://host${STATUS_PATH}?action=runtime-retry&distro=Ubuntu`, { method: "POST" }));
+  assert.equal(csrf.status, 415);
+  const noDistro = await send(handler, "?action=runtime-retry", "POST");
+  assert.equal(noDistro.status, 400);
+  assert.equal(retryCalls.length, 0);
+
+  const ok = await send(handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.ok, true);
+  assert.deepEqual(retryCalls, ["Ubuntu"]);
+  assert.deepEqual(ok.body.remoteWorkspaces.runtime, [{ distro: "Ubuntu", phase: "ready", timestamp: 2 }]);
+  assert.equal(ok.body.remoteWorkspaces.electronSource, "https://npmmirror.com/mirrors/electron");
+  assert.equal(distroReads, 0, "runtime retry does not list installed distros through wsl.exe");
+  assert.equal(calls.length, 0, "runtime retry never spawns the doctor CLI");
+
+  const unknown = await send(handler, "?action=runtime-retry-typo", "POST");
+  assert.equal(unknown.status, 400);
+});
+
+await check("runtime-retry returns domain failures, thrown Errors/strings, and missing service as { ok: false, error } with fresh snapshots", async () => {
+  const health = { hosts: [], runtime: [], fileBridge: false, toolBridge: false, workspaceChanges: [] };
+  const domainFail = await send(handlerFor({
+    retryRuntime: async () => ({ ok: false, error: "socket hang up" }),
+    remoteWorkspaces: () => health,
+  }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(domainFail.status, 200);
+  assert.equal(domainFail.body.ok, false);
+  assert.equal(domainFail.body.error, "socket hang up");
+  assert.deepEqual(domainFail.body.remoteWorkspaces, health);
+
+  const noErrorMessage = await send(handlerFor({
+    retryRuntime: async () => ({ ok: false }),
+    remoteWorkspaces: () => health,
+  }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(noErrorMessage.body.ok, false);
+  assert.equal(typeof noErrorMessage.body.error, "string");
+
+  const thrown = await send(handlerFor({
+    retryRuntime: async () => { throw new Error("disk full"); },
+    remoteWorkspaces: () => health,
+  }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(thrown.status, 200);
+  assert.equal(thrown.body.ok, false);
+  assert.equal(thrown.body.error, "disk full");
+
+  const thrownText = await send(handlerFor({
+    retryRuntime: async () => { throw "plain failure"; },
+    remoteWorkspaces: () => health,
+  }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(thrownText.body.error, "plain failure");
+
+  const missing = await send(handlerFor({ remoteWorkspaces: () => health }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(missing.status, 200);
+  assert.equal(missing.body.ok, false);
+  assert.equal(typeof missing.body.error, "string");
+  assert.deepEqual(missing.body.remoteWorkspaces, health);
+
+  const missingNoHealth = await send(handlerFor({ retryRuntime: async () => ({ ok: true }) }).handler, "?action=runtime-retry&distro=Ubuntu", "POST");
+  assert.equal(missingNoHealth.body.ok, true);
+  assert.equal(missingNoHealth.body.remoteWorkspaces, undefined);
+});
+
+await check("remoteWorkspaceHealth exposes configured or default electronSource for the mirror hint", async () => {
+  const def = remoteWorkspaceHealth({ get: () => undefined });
+  assert.equal(def.electronSource, "https://github.com/electron/electron/releases/download");
+  const blank = remoteWorkspaceHealth({ get: (/** @type {string} */ name) => name === "wslEnvironmentRuntime" ? { electronSource: "   " } : undefined });
+  assert.equal(blank.electronSource, "https://github.com/electron/electron/releases/download");
+  const custom = remoteWorkspaceHealth({ get: (/** @type {string} */ name) => name === "wslEnvironmentRuntime" ? { electronSource: " https://npmmirror.com/mirrors/electron " } : undefined });
+  assert.equal(custom.electronSource, "https://npmmirror.com/mirrors/electron");
+});
+
+await check("apply wires retryRuntime to the live wslEnvironmentRuntime.prepare service and handles absent or throwing service", async () => {
+  /** @type {string[]} */
+  const prepared = [];
+  /** @type {Array<{ fetch: (request: Request) => Promise<Response> }>} */
+  const routes = [];
+  /** @type {{ prepare: (distro: string) => Promise<void> } | undefined} */
+  let runtimeService = {
+    prepare: async (distro) => { prepared.push(distro); },
+  };
+  const ctx = {
+    /** @param {string} name */
+    get(name) {
+      return name === "wslEnvironmentRuntime" ? runtimeService : undefined;
+    },
+    /**
+     * @param {readonly string[]} deps - injected service names.
+     * @param {(scope: any) => void} callback - activation callback.
+     */
+    inject(deps, callback) {
+      if (deps[0] !== "connection") return;
+      callback({
+        connection: {
+          fetch: {
+            /** @param {{ fetch: (request: Request) => Promise<Response> }} route */
+            register(route) {
+              routes.push(route);
+              return () => {};
+            },
+          },
+        },
+        get: (/** @type {string} */ name) => ctx.get(name),
+        /** @param {() => () => void} fn */
+        effect(fn) { fn(); },
+      });
+    },
+  };
+  apply(ctx, { cacheMs: 15_000, timeoutMs: 60_000 });
+  const route = routes[0];
+  assert.ok(route);
+  const post = (/** @type {string} */ distro) => route.fetch(new Request(`http://host${STATUS_PATH}?action=runtime-retry&distro=${encodeURIComponent(distro)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+  }));
+
+  const ok = await post("Debian");
+  assert.equal(ok.status, 200);
+  assert.equal(/** @type {{ ok: boolean }} */ (await ok.json()).ok, true);
+  assert.deepEqual(prepared, ["Debian"]);
+
+  runtimeService = { prepare: async () => { throw new Error("still unreachable"); } };
+  const failed = /** @type {{ ok: boolean, error?: string }} */ (await (await post("Debian")).json());
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, "still unreachable");
+
+  runtimeService = undefined;
+  const absent = /** @type {{ ok: boolean, error?: string }} */ (await (await post("Debian")).json());
+  assert.equal(absent.ok, false);
+  assert.equal(typeof absent.error, "string");
+});

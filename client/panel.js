@@ -36,6 +36,101 @@ import { styles } from "./ui.js";
  */
 const isVisibleMigrationState = (state) => state !== undefined && state !== "not-needed" && state !== "not-applicable";
 
+/** Official Electron release base used when the Host omits `electronSource`. */
+const DEFAULT_ELECTRON_SOURCE = "https://github.com/electron/electron/releases/download";
+
+/** Example mirror config line copied by the Electron failure hint. */
+const MIRROR_CONFIG_LINE = "electronSource: https://npmmirror.com/mirrors/electron";
+
+/**
+ * Narrow `remoteWorkspaces.runtime` snapshots into renderable rows.
+ * @param {unknown} value - raw `runtime` field.
+ * @returns {Array<{ distro: string, phase: string, loadedBytes?: number, message?: string }>} renderable rows.
+ */
+const runtimeRowsOf = (value) => {
+  if (!Array.isArray(value)) return [];
+  /** @type {Array<{ distro: string, phase: string, loadedBytes?: number, message?: string }>} */
+  const rows = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== "object") continue;
+    const record = /** @type {Record<string, unknown>} */ (entry);
+    rows.push({
+      distro: typeof record.distro === "string" ? record.distro : String(record.distro ?? "default"),
+      phase: typeof record.phase === "string" ? record.phase : "unknown",
+      ...(typeof record.loadedBytes === "number" && Number.isFinite(record.loadedBytes) ? { loadedBytes: record.loadedBytes } : {}),
+      ...(typeof record.message === "string" && record.message.length > 0 ? { message: record.message } : {}),
+    });
+  }
+  return rows;
+};
+
+/**
+ * One compact runtime summary label (`distro phase`, plus MB while downloading).
+ * @param {{ distro: string, phase: string, loadedBytes?: number }} row - row.
+ * @returns {string} summary label.
+ */
+const runtimeSummaryText = (row) => row.phase === "downloading" && row.loadedBytes !== undefined
+  ? `${row.distro} ${row.phase} (${Math.round(row.loadedBytes / 1048576)} MB)`
+  : `${row.distro} ${row.phase}`;
+
+/**
+ * Render the Electron runtime summary plus a failure card per failed distro:
+ * error detail, one-click retry button, current source and mirror hint with a
+ * copyable `electronSource` config line (still SHA-256-verified on the Host).
+ * @param {ReactApi["createElement"]} h - createElement.
+ * @param {ClientTranslate} t - translate function.
+ * @param {Pick<ReturnType<typeof import("./ui.js").createUi>, "Btn" | "CopyBtn">} buttons - button primitives.
+ * @param {{ runtime?: unknown, electronSource?: string } | null} health - runtime health slice.
+ * @param {Record<string, boolean>} retryBusy - per-distro in-flight retry flags.
+ * @param {(distro: string) => void} onRetry - retry handler.
+ * @returns {unknown} runtime health block element.
+ */
+const renderRuntimeHealthBlock = (h, t, { Btn, CopyBtn }, health, retryBusy, onRetry) => {
+  const rows = runtimeRowsOf(health?.runtime);
+  const source = typeof health?.electronSource === "string" && health.electronSource.trim().length > 0
+    ? health.electronSource
+    : DEFAULT_ELECTRON_SOURCE;
+  const summary = rows.length > 0 ? rows.map(runtimeSummaryText).join(", ") : t("remoteHealth.none");
+  return h(
+    "div",
+    null,
+    h("div", null, `${t("remoteHealth.runtime")}: ${summary}`),
+    rows.filter((row) => row.phase === "error").map((row) => {
+      const busy = retryBusy[row.distro] === true;
+      return h(
+        "div",
+        { key: `runtime-error-${row.distro}`, role: "alert", style: { ...styles.migrationAlert, marginTop: 6 } },
+        h("div", { style: { fontWeight: 600, marginBottom: 4 } }, t("remoteHealth.failedTitle", { distro: row.distro })),
+        row.message !== undefined ? h("div", { style: { marginBottom: 6, wordBreak: "break-word" } }, row.message) : null,
+        h(
+          "div",
+          { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+          h(Btn, {
+            label: busy ? t("remoteHealth.retrying") : t("remoteHealth.retry"),
+            small: true,
+            primary: true,
+            disabled: busy,
+            onClick: () => { onRetry(row.distro); },
+          }),
+          h("span", { style: { wordBreak: "break-all" } }, t("remoteHealth.sourceLabel", { source })),
+        ),
+        h(
+          "div",
+          { role: "note", style: { ...styles.policyWarnBox, marginTop: 6 } },
+          h("div", null, t("remoteHealth.mirrorHint", { source })),
+          h("div", { style: { marginTop: 4 } }, t("remoteHealth.mirrorExampleLabel")),
+          h(
+            "div",
+            { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 2 } },
+            h("code", { style: { wordBreak: "break-all" } }, MIRROR_CONFIG_LINE),
+            h(CopyBtn, { text: MIRROR_CONFIG_LINE, t }),
+          ),
+        ),
+      );
+    }),
+  );
+};
+
 /**
  * Whether the panel should display the legacy WSL workspace upgrade card.
  * Fresh users with no legacy workspaces, no migration journal entries, and an
@@ -119,7 +214,8 @@ export function createWslPanel(react, ui, { useTranslate }) {
     const [plugin, setPlugin] = useState(/** @type {ClientPluginState} */ ({ phase: "loading" }));
     const [migration, setMigration] = useState(/** @type {MigrationState} */ ({ phase: "loading", data: null, busy: false }));
     const [migrationExpanded, setMigrationExpanded] = useState(false);
-    const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
+    const [remoteHealth, setRemoteHealth] = useState(/** @type {{ hosts?: unknown, runtime?: unknown, electronSource?: string, fileBridge?: unknown, toolBridge?: unknown, workspaceChanges?: unknown } | null} */ (null));
+    const [runtimeRetry, setRuntimeRetry] = useState(/** @type {Record<string, boolean>} */ ({}));
     const alive = useRef(true);
     const requestSeq = useRef(/** @type {Map<string, number>} */ (new Map()));
     const listEpoch = useRef(0);
@@ -155,6 +251,40 @@ export function createWslPanel(react, ui, { useTranslate }) {
         setAccessPaths(current.ok === true ? current.paths : []);
       } catch {
         if (alive.current) setAccessPaths([]);
+      }
+    };
+
+    /**
+     * Retry one distro's daemon runtime preparation via `wslEnvironmentRuntime`
+     * (`POST ?action=runtime-retry`). Updates health snapshots with the Host's
+     * post-preparation state and surfaces success or the failure reason.
+     * @param {string} distro - target distro name.
+     */
+    const retryElectronRuntime = async (distro) => {
+      setRuntimeRetry((previous) => ({ ...previous, [distro]: true }));
+      try {
+        const answer = await statusRequest(`?action=runtime-retry&distro=${encodeURIComponent(distro)}`, "POST", t);
+        if (!alive.current) return;
+        if (answer.remoteWorkspaces !== undefined && answer.remoteWorkspaces !== null) {
+          setRemoteHealth(answer.remoteWorkspaces);
+        }
+        if (answer.ok === true) {
+          setNotice({ kind: "ok", text: t("remoteHealth.retryOk", { distro }) });
+        } else {
+          const detail = typeof answer.error === "string" && answer.error.length > 0 ? answer.error : t("remoteHealth.unknownError");
+          setNotice({ kind: "error", text: t("remoteHealth.retryFailed", { distro, detail }) });
+        }
+      } catch (error) {
+        if (!alive.current) return;
+        setNotice({ kind: "error", text: t("remoteHealth.retryFailed", { distro, detail: messageOf(error) }) });
+      } finally {
+        if (alive.current) {
+          setRuntimeRetry((previous) => {
+            const next = { ...previous };
+            delete next[distro];
+            return next;
+          });
+        }
       }
     };
 
@@ -737,7 +867,7 @@ export function createWslPanel(react, ui, { useTranslate }) {
           remoteHealth === null ? null : h("div", { style: { marginTop: 12, padding: "10px 12px", border: "1px solid rgba(128,128,128,.3)", borderRadius: 8, fontSize: 12.5 }, role: "region", "aria-label": t("remoteHealth.title") },
             h("div", { style: { fontWeight: 600, marginBottom: 6 } }, t("remoteHealth.title")),
             h("div", null, `${t("remoteHealth.hosts")}: ${Array.isArray(remoteHealth.hosts) && remoteHealth.hosts.length > 0 ? remoteHealth.hosts.join(", ") : t("remoteHealth.none")}`),
-            h("div", null, `${t("remoteHealth.runtime")}: ${Array.isArray(remoteHealth.runtime) && remoteHealth.runtime.length > 0 ? remoteHealth.runtime.map((entry) => `${String(entry.distro)} ${String(entry.phase)}`).join(", ") : t("remoteHealth.none")}`),
+            renderRuntimeHealthBlock(h, t, { Btn, CopyBtn }, remoteHealth, runtimeRetry, (distro) => { void retryElectronRuntime(distro); }),
             h("div", null, `${t("remoteHealth.fileBridge")}: ${remoteHealth.fileBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")} · ${t("remoteHealth.toolBridge")}: ${remoteHealth.toolBridge === true ? t("remoteHealth.available") : t("remoteHealth.unavailable")}`),
             Array.isArray(remoteHealth.workspaceChanges) && remoteHealth.workspaceChanges.length > 0 ? h("div", { style: { marginTop: 6, wordBreak: "break-word" } }, `${t("remoteHealth.changes")}: ${remoteHealth.workspaceChanges.map((entry) => `${String(entry.sessionId)} → ${String(entry.stage)}${typeof entry.error === "string" ? ` (${entry.error})` : ""}`).join(" | ")}`) : null,
           ),

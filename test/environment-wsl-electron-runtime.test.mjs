@@ -433,3 +433,12 @@ test("installElectronArchiveExtractor runs apt-get install unzip as distro root"
   assert.match(script, /pacman -S --needed --noconfirm unzip/u);
   assert.doesNotMatch(script, /-Syu/u);
 });
+
+test("createWslRuntimePreparationService exposes trimmed configured electronSource or the official default", () => {
+  const fallback = createWslRuntimePreparationService({}, async () => "ok");
+  assert.equal(fallback.electronSource, "https://github.com/electron/electron/releases/download");
+  const blank = createWslRuntimePreparationService({ electronSource: "   " }, async () => "ok");
+  assert.equal(blank.electronSource, "https://github.com/electron/electron/releases/download");
+  const mirror = createWslRuntimePreparationService({ electronSource: " https://npmmirror.com/mirrors/electron/ " }, async () => "ok");
+  assert.equal(mirror.electronSource, "https://npmmirror.com/mirrors/electron/");
+});

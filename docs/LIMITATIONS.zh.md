@@ -608,4 +608,8 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - 「WSL 环境」客户端面板会读取 `/api/wsl-env/status` 的可选 `remoteWorkspaces`
   摘要，显示已注册 WSL hosts、Electron 运行环境最后阶段、文件/bound 工具桥接及
   每个 Session 最近的 `workspaceChanges` 阶段/错误。数据来自内存，不执行额外
-  探测，不显示文件内容或凭据；旧 Host 缺少该字段时不渲染此区域。
+  探测，不显示文件内容或凭据；旧 Host 缺少该字段时不渲染此区域。Electron 运行环境
+  `phase: "error"` 时额外显示错误详情、「重试下载」按钮（`POST ?action=runtime-retry`）
+  与镜像源提示；重试 `POST` 等待该次共享准备完成后返回最新 `remoteWorkspaces` 快照
+  （下载进度期间可点面板「刷新」重读列表查看已下载 MB），共享准备任务本身不受客户端
+  断开影响而继续运行；`electronSource` 镜像修改仍需手动编辑 `cordis.patch.yml` 并重启 DSH。

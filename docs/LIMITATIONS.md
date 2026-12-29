@@ -998,4 +998,11 @@ directories proceed.
   Electron runtime phase, file/bound-tool bridge availability and each
   Session's latest `workspaceChanges` stage/error. The data is in-process, runs
   no extra probes, exposes no file contents or credentials, and the region is
-  omitted when an older Host does not provide the field.
+  omitted when an older Host does not provide the field. When the Electron
+  runtime phase is `"error"`, it also shows the failure detail, a one-click
+  **Retry download** button (`POST ?action=runtime-retry`) and a mirror hint;
+  the retry `POST` awaits that shared preparation and returns fresh
+  `remoteWorkspaces` snapshots (click panel **Refresh** during a download to
+  read intermediate MB progress), while the underlying shared preparation keeps
+  running on the Host even if the client disconnects. Changing `electronSource`
+  to a mirror still requires editing `cordis.patch.yml` and restarting DSH.

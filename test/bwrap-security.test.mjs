@@ -405,3 +405,49 @@ test("kernel bwrap read-only session profile gives a writable private run tmpfs 
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("kernel bwrap enforces NoNewPrivs and hides host /dev nodes while unconfined execution restores them", { skip: SKIP }, () => {
+  const workspace = mkdtempSync(join(tmpdir(), "dsh-bwrap-primitives-"));
+  const candidateDevices = ["/dev/kvm", "/dev/dxg", "/dev/dri", "/dev/fuse", "/dev/net/tun", "/dev/kmsg", "/dev/loop-control", "/dev/rtc0"];
+  const hostDevices = candidateDevices.filter((dev) => existsSync(dev));
+  const readNoNewPrivs = (/** @type {string} */ statusText) => /^NoNewPrivs:\s*(\d+)/mu.exec(statusText)?.[1];
+  const hostNoNewPrivs = readNoNewPrivs(readFileSync("/proc/self/status", "utf8"));
+  try {
+    const prefix = bwrapArgvPrefix({ mode: "workspace-write", workspaceRoot: workspace });
+    const confinedProbe = runConfined(prefix, [
+      "sh",
+      "-c",
+      [
+        "grep '^NoNewPrivs:' /proc/self/status",
+        'for d in /dev/null /dev/zero; do test -e "$d" || { echo "missing-basic:$d"; exit 11; }; done',
+        'for d in "$@"; do if [ -e "$d" ]; then echo "exposed:$d"; exit 12; fi; done',
+        "echo ok",
+      ].join("; "),
+      "sh",
+      ...hostDevices,
+    ]);
+    assert.equal(confinedProbe.status, 0, confinedProbe.stderr || confinedProbe.stdout);
+    assert.equal(readNoNewPrivs(confinedProbe.stdout), "1", "confined bwrap sets NoNewPrivs: 1");
+
+    const openProbe = spawnSync(
+      "sh",
+      [
+        "-c",
+        [
+          "grep '^NoNewPrivs:' /proc/self/status",
+          'for d in "$@"; do test -e "$d" || { echo "missing-host-dev:$d"; exit 13; }; done',
+          "echo ok",
+        ].join("; "),
+        "sh",
+        ...hostDevices,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(openProbe.status, 0, openProbe.stderr || openProbe.stdout);
+    if (hostNoNewPrivs === "0") {
+      assert.equal(readNoNewPrivs(openProbe.stdout), "0", "unconfined execution keeps NoNewPrivs: 0");
+    }
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});

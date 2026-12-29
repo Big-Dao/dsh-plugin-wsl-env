@@ -63,6 +63,7 @@ import {
   filterDiscoveredDistros,
 } from "../lib/environment-wsl-config.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { policyText } from "../lib/cwd-prompt.js";
 
 /** A no-op progress reporter for the host open contract. */
 const testProgress = { stage() {}, log() {} };
@@ -1291,6 +1292,9 @@ check("environment-wsl plugin registers confined handles, tracks watch status, a
   const okReport = mergeEnvironmentReport(okSeed, snapConfined);
   assert.equal(okReport.checks[0]?.id, "environment.confined");
   assert.equal(okReport.checks[0]?.status, "ok");
+  assert.match(String(okReport.checks[0]?.detail), /\/dev\/kvm/u);
+  assert.match(String(okReport.checks[0]?.detail), /NoNewPrivs/u);
+  assert.match(String(okReport.checks[0]?.detail), /Settings > WSL Environment/u);
 
   // Coexistence with an unconfined handle switches watch back to warning.
   const extraUnregister = ctx.execHosts.register(
@@ -1303,6 +1307,8 @@ check("environment-wsl plugin registers confined handles, tracks watch status, a
   const warnReport = mergeEnvironmentReport(warnSeed, snapMixed);
   assert.equal(warnReport.checks[0]?.id, "environment.unconfined");
   assert.equal(warnReport.checks[0]?.status, "warn");
+  assert.match(String(warnReport.checks[0]?.detail), /bypass the bwrap fence/u);
+  assert.match(String(warnReport.checks[0]?.detail), /inner bwrap/u);
   extraUnregister();
 
   await ctx.fiber.dispose();
@@ -1399,9 +1405,40 @@ check("environment-wsl-config activates without execHosts and registers once the
     }
     assert.ok(ctx.get("execHosts")?.list().some((entry) => String(entry.handle) === "wsl-alpine"), "discovery registers once execHosts appears");
     assert.equal(typeof ctx.get("wslEnvironmentRuntime")?.prepare, "function", "the discovery row exposes runtime preparation for the wizard");
+    const confinedPolicy = /** @type {{ confined?: boolean, sandboxMode?: string } | undefined} */ (ctx.get("wslEnvironmentPolicy"));
+    assert.equal(confinedPolicy?.confined, true);
+    assert.equal(confinedPolicy?.sandboxMode, "workspace-write");
+    const confinedText = policyText({ mode: "danger-full-access", workspaceRoot: "/home/u/repo" }, "/home/u/repo", "/home/u/repo", {
+      confined: confinedPolicy?.confined,
+      mode: confinedPolicy?.sandboxMode,
+    });
+    assert.match(confinedText, /\/dev\/kvm/u);
+    assert.match(confinedText, /NoNewPrivs/u);
   } finally {
     await ctx.fiber.dispose();
     rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Opening outer sandboxMode to danger-full-access aligns wslEnvironmentPolicy and policyText.
+  const openCtx = new Context();
+  const openDir = mkdtempSync(join(tmpdir(), "dsh-env-cfg-open-"));
+  try {
+    const fakeWsl = join(openDir, "fake-wsl.mjs");
+    writeFileSync(fakeWsl, 'process.stdout.write("alpine\\n");\n');
+    openCtx.plugin(ExecHostRegistry);
+    openCtx.plugin(environmentWslConfigPlugin, { wslPath: fakeWsl, sandboxMode: "danger-full-access" });
+    await new Promise((r) => setTimeout(r, 30));
+    const openPolicy = /** @type {{ confined?: boolean, sandboxMode?: string } | undefined} */ (openCtx.get("wslEnvironmentPolicy"));
+    assert.equal(openPolicy?.confined, false);
+    assert.equal(openPolicy?.sandboxMode, "danger-full-access");
+    const openText = policyText({ mode: "danger-full-access", workspaceRoot: "/home/u/repo" }, "/home/u/repo", "/home/u/repo", {
+      confined: openPolicy?.confined,
+      mode: openPolicy?.sandboxMode,
+    });
+    assert.equal(openText, "Current DSH file policy: danger-full-access. No WSL file fence is applied.");
+  } finally {
+    await openCtx.fiber.dispose();
+    rmSync(openDir, { recursive: true, force: true });
   }
 });
 

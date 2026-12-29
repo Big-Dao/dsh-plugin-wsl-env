@@ -214,16 +214,16 @@ export function mergeEnvironmentReport<T extends EnvironmentMergeReport>(report:
         id: "environment.confined",
         status: "ok",
         title: "WSL environment registry",
-        detail: `ctx.execHosts is served by confined WSL transport(s): ${confined.join(", ")}`,
+        detail: `ctx.execHosts is served by confined WSL transport(s): ${confined.join(", ")}. Outer bwrap hides host /dev nodes (/dev/kvm, GPU), sets NoNewPrivs (blocking sudo), and limits writes outside $HOME unless relaxed in Settings > WSL Environment.`,
       }
     : {
         id: "environment.unconfined",
         status: "warn",
         title: "WSL environment registry",
         detail: unconfined.length > 0
-          ? `ctx.execHosts has unconfined handle(s) (${unconfined.join(", ")}); tool functions outside confined WSL transports can bypass the bwrap fence`
+          ? `ctx.execHosts has unconfined handle(s) (${unconfined.join(", ")}); tool functions outside confined WSL transports can bypass the bwrap fence (in Layer B, workspace-write/read-only commands still run inside the upstream daemon's inner bwrap, while outer-only hardening is inactive)`
           : "ctx.execHosts is mounted; the shipped transports are not sandboxes, and this plugin registers no confined WSL transport, so tool functions can bypass the bwrap fence",
-        remedy: "configure environment-wsl / environment-wsl-config with sandbox enabled, or remove unconfined environment providers from this profile (docs/DIAGNOSTICS.md)",
+        remedy: "configure environment-wsl / environment-wsl-config with sandbox enabled (or toggle Settings > WSL Environment > Layer B daemon outer sandbox), or remove unconfined environment providers from this profile (docs/DIAGNOSTICS.md)",
       };
   const checks = [...(report.checks ?? []), check];
   const summary: Record<string, number> = { ...report.summary };

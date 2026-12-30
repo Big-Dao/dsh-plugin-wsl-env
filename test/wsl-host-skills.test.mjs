@@ -10,7 +10,7 @@
  *   node test/wsl-host-skills.test.mjs
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -49,7 +49,12 @@ function fakeContext(warn = () => {}) {
  * distro-shaped view of it under `/mnt/c/Users/andy` for path assertions.
  */
 function fixture() {
-  const home = mkdtempSync(join(tmpdir(), "dsh-wsl-host-skills-"));
+  // The wrapped provider hands back realpath-canonicalised candidate paths, so the
+  // fixture home must be canonicalised the same way. On a Windows runner tmpdir()
+  // carries an 8.3 short name (C:\\Users\\RUNNER~1\\...) while the real directory is
+  // C:\\Users\\runneradmin\\..., and a prefix match against the short form drops every
+  // candidate (#195 on main: four Windows-only failures, Linux green).
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "dsh-wsl-host-skills-")));
   const dshRoot = join(home, ".dsh", "skills");
   const agentsRoot = join(home, ".agents", "skills");
   mkdirSync(join(dshRoot, "host-dsh-skill"), { recursive: true });
@@ -180,9 +185,21 @@ it("resolves the default DSH_HOME / DSH_AGENTS_HOME roots and the conventional W
       skillFilesystem,
       { dshHome: f.dshHome, agentsHome: f.agentsHome },
     );
-    // On a POSIX test host the POSIX temp path is not a Windows drive path, so
-    // the default mapper yields no distro coordinates and the provider skips it.
-    assert.deepEqual(await conventional.list({ cwd: "/home/andy/proj", host: HOST, hostIsOnlyMachine: true }), []);
+    const conventionalFound = await conventional.list({ cwd: "/home/andy/proj", host: HOST, hostIsOnlyMachine: true });
+    if (process.platform === "win32") {
+      // The temp home is a real drive path here, so the default mapper gives it
+      // `/mnt/<drive>/…` coordinates and both roots surface under the WSL host.
+      const candidates = candidatesOf(conventionalFound);
+      assert.deepEqual(candidates.map((c) => c.name).sort(), ["host-agents-skill", "host-dsh-skill"]);
+      for (const candidate of candidates) {
+        assert.equal(candidate.resourceBase?.host, HOST);
+        assert.match(candidate.resourceBase?.path ?? "", /^\/mnt\/[a-z]\//u, "the default mapper yields the conventional automount view");
+      }
+    } else {
+      // On a POSIX test host the POSIX temp path is not a Windows drive path, so
+      // the default mapper yields no distro coordinates and the provider skips it.
+      assert.deepEqual(conventionalFound, []);
+    }
   } finally {
     rmSync(f.home, { recursive: true, force: true });
   }

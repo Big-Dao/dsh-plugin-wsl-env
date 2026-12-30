@@ -259,13 +259,14 @@ selection: the built-in local-only tools (`document_*`, `present`, `lsp`,
 lists the remedies: switch the Session to the local host, use the
 `preset-wsl` Layer A path for those tools, or declare
 `host: 'independent' | 'bound' | 'explicit'` on a tool from a plugin you
-maintain. When `run_code` is registered and a confined WSL host is selected,
-`exec-host.ptc-runtime` (`warn`) adds that upstream declares the tool
-host-bound while the PTC program body still runs in the Host runtime and its
-nested tool calls target the execution host, so `run-code-guard` fails closed
-for WSL execution-host Sessions; the remedies are `bash` inside the distro,
-switching to the local host or `preset-wsl` (Layer A), or a host-aware PTC
-transport upstream. The tool-surface row is absent when no WSL host is selected or the tool set
+maintain. When `run_code` is registered and a confined WSL host is selected
+and `ptc-runtime-wsl` is not active, `exec-host.ptc-runtime` (`warn`) adds
+that upstream declares the tool host-bound while its program body would run
+in the Host runtime and its nested tool calls target the execution host, so
+`run-code-guard` fails closed for WSL execution-host Sessions; the remedies
+are `bash` inside the distro, switching to the local host or `preset-wsl`
+(Layer A), or mounting `ptc-runtime-wsl`. While `ptc-runtime-wsl` is active
+the row is absent, since `run_code` then runs inside the distro. The tool-surface row is absent when no WSL host is selected or the tool set
 contains only host-bound/independent/explicit tools. `wsl_doctor` also resolves the
 distro from that selected host when the local workspace is not a WSL path: the
 default `wsl-<distro>` handle or the host's display name supplies it, and a

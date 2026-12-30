@@ -73,7 +73,7 @@ import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-in
 import ts from "typescript";
 import { barePackageName } from "./peer-graph.mjs";
 import { compareVersions } from "./doctor.mjs";
-import { parityDiffs, parsePatch, pinnedLine, ptcSnapshotPath } from "./preset-sync.mjs";
+import { expectedSlots, parityDiffs, parsePatch, pinnedLine, presetOf, ptcSnapshotPath, slotDiffs } from "./preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLIENT_DIR = join(ROOT, "client");
@@ -1924,6 +1924,127 @@ export function auditPermissionConfirmationSlotContract(upstreamDir) {
 }
 
 /**
+ * Audit 22: upstream PTC runtime and Layer B `ptc.patch.yml` contract.
+ *
+ * Verifies the `./process` worker bundle export, `NodePtcRuntime` inject and
+ * method surface, `LaunchConfig` `node-script` + `bootstrapPath`, inherited
+ * fd 7 (`DSH_SUBPROCESS_CONTROL=pipe`), `tool-registry-ptc` `host: 'bound'`,
+ * and `preset-wsl-exec-host` parity against upstream `ptc.patch.yml`.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - root of this plugin checkout.
+ * @returns {{ errors: string[], checked: boolean }} the verdict.
+ */
+export function auditPtcRuntimeContract(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const pkgRel = "packages/ptc-runtime/ptc-runtime-node/package.json";
+  const indexRel = "packages/ptc-runtime/ptc-runtime-node/src/index.ts";
+  const launchRel = "packages/ptc-runtime/ptc-runtime-node/src/launch.ts";
+  const entryRel = "packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts";
+  const controlRel = "packages/subprocess/subprocess/src/control.ts";
+  const registryRel = "packages/core/tool-registry-ptc/src/index.ts";
+  const ptcPresetRel = "packages/bundle/web-app/presets/ptc.patch.yml";
+
+  const pkgText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", pkgRel);
+  const indexText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", indexRel);
+  const launchText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", launchRel);
+  const entryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", entryRel);
+  const controlText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", controlRel);
+  const registryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", registryRel);
+  const ptcPresetText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", ptcPresetRel);
+  // The distro runtime mounts through `Context.plugin()`; `use()` is only an
+  // alias on the published package, so the vendored source tree is the authority.
+  const cordisRegistryRel = "vendor/cordis/src/registry.ts";
+  const cordisRegistryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", cordisRegistryRel);
+  if (cordisRegistryText !== undefined && !/^\s*plugin\s*\(\s*plugin:\s*Plugin\b/mu.test(cordisRegistryText)) {
+    errors.push(`${cordisRegistryRel}: Context no longer declares plugin(plugin: Plugin, ...); align src/ptc-runtime-wsl.ts distro runtime mount`);
+  }
+
+  if (pkgText !== undefined) {
+    try {
+      const parsed = /** @type {{ exports?: Record<string, unknown> }} */ (JSON.parse(pkgText));
+      const procExport = parsed.exports?.["./process"];
+      const resolved = typeof procExport === "string"
+        ? procExport
+        : (typeof procExport === "object" && procExport !== null ? /** @type {{ default?: unknown }} */ (procExport).default : undefined);
+      if (resolved !== "./lib/process.js") {
+        errors.push(`${pkgRel}: exports["./process"] no longer resolves to "./lib/process.js" (got ${JSON.stringify(resolved)})`);
+      }
+    } catch (error) {
+      errors.push(`${pkgRel}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+  if (indexText !== undefined) {
+    if (!/export\s+class\s+NodePtcRuntime\b/u.test(indexText)) {
+      errors.push(`${indexRel}: missing export class NodePtcRuntime`);
+    }
+    const injectMatch = /static\s+inject\s*=\s*\[([^\]]*)\]/su.exec(indexText);
+    const injectBody = injectMatch?.[1] ?? "";
+    for (const dep of ["fs", "subprocess", "sandbox", "sandboxPolicy"]) {
+      if (!new RegExp(`['"]${dep}['"]`, "u").test(injectBody)) {
+        errors.push(`${indexRel}: NodePtcRuntime static inject missing '${dep}'`);
+      }
+    }
+    for (const method of ["resolve(", "run(", "release(", "registerEnvironmentInitializer("]) {
+      if (!indexText.includes(method)) {
+        errors.push(`${indexRel}: NodePtcRuntime missing method ${method}`);
+      }
+    }
+  }
+  if (launchText !== undefined) {
+    if (!/kind:\s*'node-script'/u.test(launchText) || !/bootstrapPath\?:\s*string/u.test(launchText) || !launchText.includes("resolveLaunch(")) {
+      errors.push(`${launchRel}: missing node-script LaunchConfig with optional bootstrapPath and resolveLaunch()`);
+    }
+  }
+  if (entryText !== undefined) {
+    if (!entryText.includes("openInheritedControlChannel") || !entryText.includes("runNodeMain")) {
+      errors.push(`${entryRel}: missing openInheritedControlChannel or runNodeMain`);
+    }
+  }
+  if (controlText !== undefined) {
+    if (!/SUBPROCESS_CONTROL_FD\s*=\s*7\b/u.test(controlText)) {
+      errors.push(`${controlRel}: SUBPROCESS_CONTROL_FD is no longer 7`);
+    }
+    if (!/SUBPROCESS_CONTROL_ENV\s*=\s*'DSH_SUBPROCESS_CONTROL'/u.test(controlText)) {
+      errors.push(`${controlRel}: SUBPROCESS_CONTROL_ENV is no longer 'DSH_SUBPROCESS_CONTROL'`);
+    }
+    if (!/marker\s*!==\s*'pipe'/u.test(controlText)) {
+      errors.push(`${controlRel}: openInheritedControlChannel no longer checks marker !== 'pipe'`);
+    }
+  }
+  if (registryText !== undefined) {
+    if (!/new\s+PtcToolRegistry\([^)]*RUN_CODE_NAME[^)]*host:\s*'bound'/su.test(registryText)) {
+      errors.push(`${registryRel}: PtcToolRegistry no longer registers RUN_CODE_NAME with host: 'bound'`);
+    }
+  }
+  const pluginPatchPath = join(pluginRoot, "cordis.patch.yml");
+  if (ptcPresetText !== undefined && existsSync(pluginPatchPath)) {
+    try {
+      const upstreamPatch = parsePatch(ptcPresetText);
+      const pluginPatch = parsePatch(readFileSync(pluginPatchPath, "utf8"));
+      const upstreamPtc = presetOf(upstreamPatch, "preset-ptc").plugins;
+      const actualLayerB = presetOf(pluginPatch, "preset-wsl-exec-host").plugins;
+      const expected = expectedSlots(upstreamPtc).map((slot) =>
+        slot.id === "tool-cua" && slot.row !== undefined
+          ? { ...slot, row: { ...slot.row, disabled: true } }
+          : slot,
+      );
+      const jobsIndex = expected.findIndex((slot) => slot.id === "tool-jobs");
+      if (jobsIndex >= 0) expected.splice(jobsIndex + 1, 0, { id: "wsl-doctor-tool", own: true });
+      const docIndex = expected.findIndex((slot) => slot.id === "tool-document");
+      if (docIndex >= 0) expected.splice(docIndex + 1, 0, { id: "lsp-wsl", own: true });
+      for (const diff of slotDiffs("wsl-exec-host", expected, actualLayerB)) {
+        errors.push(`layer-b ptc parity: ${diff}`);
+      }
+    } catch (error) {
+      errors.push(`layer-b ptc parity: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { errors, checked: errors.length === 0 };
+}
+
+/**
  * Run all upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
@@ -1951,6 +2072,7 @@ export function auditPermissionConfirmationSlotContract(upstreamDir) {
  *   officePreviewOpenContract: { hasOpen: boolean },
  *   sessionModesContract: { checked: boolean },
  *   permissionConfirmationSlotContract: { hasSlot: boolean, autoOwned: boolean },
+ *   ptcRuntimeContract: { checked: boolean },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1987,6 +2109,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const officePreviewOpenContract = auditOfficePreviewOpenContract(resolvedUpstream);
   const sessionModesContract = auditSessionModesContract(resolvedUpstream, pluginRoot);
   const permissionConfirmationSlotContract = auditPermissionConfirmationSlotContract(resolvedUpstream);
+  const ptcRuntimeContract = auditPtcRuntimeContract(resolvedUpstream, pluginRoot);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -2014,6 +2137,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...officePreviewOpenContract.errors,
     ...sessionModesContract.errors,
     ...permissionConfirmationSlotContract.errors,
+    ...ptcRuntimeContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -2049,6 +2173,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
       hasSlot: permissionConfirmationSlotContract.hasSlot,
       autoOwned: permissionConfirmationSlotContract.autoOwned,
     },
+    ptcRuntimeContract: { checked: ptcRuntimeContract.checked },
     presetDiffs,
     upgrades,
   };

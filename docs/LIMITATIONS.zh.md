@@ -571,8 +571,18 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     占位工作区（从 `localPath` 取回占位路径）。自 `0.4.0-alpha.2` 起，Layer B 通过
     显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并
     在远端会话跳过预览条拉取与渲染。
-- **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
-  Windows TS VM）与 `load_workspace_dependencies`（Windows 宿主载荷）。
+- **`run_code` 经 `ptc-runtime-wsl` 在发行版内运行**：该行包装根 `ptcRuntime`，在目标发行版内
+  启动上游 Node PTC worker（使用发行版自带的 Node；worker 包与启动器按内容寻址部署到
+  `~/.cache/dsh-wsl/ptc`），在 Layer A 与 Layer B 上均受会话策略的 `bwrap` profile 约束；
+  `environment-wsl-config` 保持沙箱开启时，Layer B 的 `danger-full-access` 调用仍在守护进程
+  外层 profile 内运行，且只要某个可写授权覆盖 `$HOME/.cache/dsh-wsl`，该目录就会被重新
+  绑定为只读。限制：受限模式需要可用的 `bwrap`（缺失时与其他受限路径一样 fail-closed）；
+  发行版需要 Node（托管引导可以代为安装）；上游 worker 包无法解析时该行保持未激活，
+  `run_code` 继续被拒绝。隔离与其他 WSL `bwrap` profile 一样上报
+  `enforcement: "partial"`——WSL 到 Windows 的 interop 不在其内。
+- **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：
+  `load_workspace_dependencies`（Windows 宿主载荷），以及 `ptc-runtime-wsl` 未挂载或
+  其 worker 包无法解析时的 `run_code`。
   多发行版/架构真机矩阵仍在补齐中。
 - **未声明 `ToolDefinition.host` 的第三方插件工具会在策略前被上游拒为 `HOST_UNSUPPORTED`**：
   `dsh-plugin-wsl-env` 不会自动提升第三方工具为 `host: "independent"`，也不会全局改写

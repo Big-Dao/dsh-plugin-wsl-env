@@ -444,6 +444,10 @@ export function apply(ctx: Context, config: WslEnvironmentDiscoveryConfig): void
       writableRootsByDistro: Object.fromEntries(
         Object.entries(config.writableRootsByDistro ?? {}).map(([k, v]) => [k, [...v]]),
       ),
+      readonlySubpaths: [...config.readonlySubpaths],
+      nodePath: config.nodePath,
+      bootstrapNode: config.bootstrapNode,
+      nodeSource: config.nodeSource,
       remoteWorkspaceStore: resolvedStore,
       boundRootsForDistro: (distro: string) => activeChannels.get(distro.toLowerCase())?.boundRoots,
     });

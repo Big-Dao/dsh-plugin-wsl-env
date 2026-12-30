@@ -194,6 +194,16 @@
       name: 'dsh-plugin-wsl-env/run-code-guard'
       config:
         remoteWorkspaceStore: ''
+    - id: ptc-runtime-wsl
+      name: 'dsh-plugin-wsl-env/ptc-runtime-wsl'
+      config:
+        enabled: true
+        wslPath: wsl.exe
+        nodePath: node
+        bootstrapNode: true
+        nodeSource: https://nodejs.org/dist
+        ptcBootstrapPath: ''
+        remoteWorkspaceStore: ''
 
 # The GUI file service keeps the shipped `workspace-files` row: its client half
 # is the browser `file` resource provider the Sidebar previews need, and a
@@ -459,12 +469,12 @@
     # handlers resolve the service lazily.
     - id: wsl-session-modes-route
       name: 'dsh-plugin-wsl-env/session-modes-route'
-# Experimental Layer B preset: the 0.4.1-alpha.1 standard preset with a Linux bash tool.
+# Experimental Layer B preset: the 0.4.1-alpha.1 ptc preset (Agent Mode) with a Linux bash tool.
 # Opt in only alongside the official exec-host bundle and WSL execution host.
 # Hidden from the top-level mode picker (`availability: hidden`) because WSL
 # workspaces select it automatically instead of exposing it as a global mode.
 # Unlike preset-wsl, this preset contains NO plugin wsl-shell/wsl-fs/doctor
-# rows: host-bound file and bash tools execute through the selected WSL host.
+# rows: host-bound file, bash, and run_code tools execute through the selected WSL host.
 - insert:
     - id: preset-wsl-exec-host
       name: '@deepseek-ai/dsh-agent-preset'
@@ -510,7 +520,7 @@
             name: '@deepseek-ai/dsh-tool-cua'
             disabled: true
             config:
-              exposedTool: cua_run_code
+              exposedTool: cua
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
@@ -589,6 +599,8 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
           - id: present

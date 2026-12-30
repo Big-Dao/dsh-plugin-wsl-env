@@ -33,6 +33,7 @@ import {
   auditOfficePreviewOpenContract,
   auditSessionModesContract,
   auditPermissionConfirmationSlotContract,
+  auditPtcRuntimeContract,
   auditRemoteWorkspaceContract,
   auditWorkspaceFilesContract,
   auditSessionCreateSeam,
@@ -187,6 +188,47 @@ export async function* streamWholeText(): AsyncIterable<string> {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "export const tool = { host: 'bound' };\n");
   }
+  mkdirSync(join(upstream, "packages", "ptc-runtime", "ptc-runtime-node", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "ptc-runtime", "ptc-runtime-node", "package.json"),
+    JSON.stringify({ name: "@deepseek-ai/dsh-ptc-runtime-node", exports: { "./process": { default: "./lib/process.js" } } }),
+  );
+  writeFileSync(
+    join(upstream, "packages", "ptc-runtime", "ptc-runtime-node", "src", "index.ts"),
+    [
+      "export class NodePtcRuntime {",
+      "  static inject = ['fs', 'subprocess', 'sandbox', 'sandboxPolicy'];",
+      "  resolve() {}",
+      "  run() {}",
+      "  release() {}",
+      "  registerEnvironmentInitializer() {}",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(upstream, "packages", "ptc-runtime", "ptc-runtime-node", "src", "launch.ts"),
+    "export type LaunchConfig = { kind: 'node-script'; executable: string; bootstrapPath?: string };\nexport function resolveLaunch(c?: LaunchConfig) { return c; }\n",
+  );
+  writeFileSync(
+    join(upstream, "packages", "ptc-runtime", "ptc-runtime-node", "src", "process-entry.ts"),
+    "import { openInheritedControlChannel } from '@deepseek-ai/dsh-subprocess/control';\nvoid runNodeMain(openInheritedControlChannel(), Number(process.argv[2]), process);\n",
+  );
+  mkdirSync(join(upstream, "packages", "subprocess", "subprocess", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "subprocess", "subprocess", "src", "control.ts"),
+    "export const SUBPROCESS_CONTROL_FD = 7;\nexport const SUBPROCESS_CONTROL_ENV = 'DSH_SUBPROCESS_CONTROL';\nexport function openInheritedControlChannel() { if (marker !== 'pipe') throw new Error('x'); }\n",
+  );
+  mkdirSync(join(upstream, "packages", "core", "tool-registry-ptc", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "core", "tool-registry-ptc", "src", "index.ts"),
+    "export function apply(ctx: unknown, config: unknown) {\n  new PtcToolRegistry(ctx, { name: RUN_CODE_NAME, config, host: 'bound' }).mountRoot();\n}\n",
+  );
+  mkdirSync(join(upstream, "vendor", "cordis", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "vendor", "cordis", "src", "registry.ts"),
+    "export class Context {\n  plugin(plugin: Plugin, config?: any) { return undefined as never }\n}\n",
+  );
   for (const relative of Object.values(WORKSPACE_FILES_CONTRACT_SOURCES)) {
     mkdirSync(dirname(join(upstream, relative)), { recursive: true });
   }
@@ -916,6 +958,39 @@ test("auditWorkspaceFilesContract accepts the 0.4.0-alpha.2 shape and reports dr
     assert.ok(result.errors.some((error) => error.includes("@Remote search")), result.errors.join("\n"));
     assert.ok(result.errors.some((error) => error.includes("readonly roots")), result.errors.join("\n"));
     assert.ok(result.errors.some((error) => error.includes("?host=")), result.errors.join("\n"));
+  } finally {
+    rmSync(drifted.root, { recursive: true, force: true });
+  }
+});
+
+test("auditPtcRuntimeContract accepts the pinned shape and reports drift", () => {
+  const valid = createFixture();
+  try {
+    const res = auditPtcRuntimeContract(valid.upstream, valid.plugin);
+    assert.deepEqual(res.errors, []);
+  } finally {
+    rmSync(valid.root, { recursive: true, force: true });
+  }
+  const drifted = createFixture(({ upstream }) => {
+    const node = join(upstream, "packages", "ptc-runtime", "ptc-runtime-node");
+    writeFileSync(join(node, "package.json"), JSON.stringify({ exports: { "./process": "./lib/other.js" } }));
+    writeFileSync(join(node, "src", "index.ts"), "export class NodePtcRuntime { static inject = ['fs']; resolve() {} }\n");
+    writeFileSync(join(node, "src", "launch.ts"), "export type LaunchConfig = { kind: 'node' };\n");
+    writeFileSync(join(node, "src", "process-entry.ts"), "void 0;\n");
+    writeFileSync(join(upstream, "packages", "subprocess", "subprocess", "src", "control.ts"), "export const SUBPROCESS_CONTROL_FD = 3;\nexport const SUBPROCESS_CONTROL_ENV = 'X';\n");
+    writeFileSync(join(upstream, "packages", "core", "tool-registry-ptc", "src", "index.ts"), "export const x = 1;\n");
+  });
+  try {
+    const res = auditPtcRuntimeContract(drifted.upstream, drifted.plugin);
+    const text = res.errors.join("\n");
+    assert.match(text, /\.\/process/u);
+    assert.match(text, /static inject missing 'subprocess'/u);
+    assert.match(text, /missing method run\(/u);
+    assert.match(text, /bootstrapPath/u);
+    assert.match(text, /openInheritedControlChannel or runNodeMain/u);
+    assert.match(text, /SUBPROCESS_CONTROL_FD is no longer 7/u);
+    assert.match(text, /SUBPROCESS_CONTROL_ENV/u);
+    assert.match(text, /host: 'bound'/u);
   } finally {
     rmSync(drifted.root, { recursive: true, force: true });
   }

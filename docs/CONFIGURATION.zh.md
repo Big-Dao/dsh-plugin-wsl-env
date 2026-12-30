@@ -333,7 +333,14 @@ Loader 在挂载该行之前会校验宿主和发行版设置；
 | `workspace-changes-wsl` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；非空时远程占位会话的 turn 变更记录、summary 与文件 diff 使用 WSL 内 `RemoteChangeRecorder`，Host 本地会话仍使用上游 `workspace-changes` recorder。其余 `timeoutMs`、`outputMaxBytes`、`maxFiles`、`maxFileBytes`、`diffTimeoutMs` 继续按上游默认值生效。 |
 | `wsl-remote-workspaces` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；空值使用默认位置，服务远程工作区占位创建与会话路径解析 HTTP 端点。 |
 | | `allowedHosts` | `[]` | 可选的允许 WSL handle 白名单；为空时从实时 `execHosts` 注册表推导已启用 handle。 |
-| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `run_code`、`load_workspace_dependencies` 与未桥接的 `document_*`；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 与 `ctx.worktrees` 预启动/生命周期经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git，原子切换本地占位子路径与 host cwd 并写入 `plugin:worktree/*` 记录（非 WSL 主机拒绝）。Host 会话不受影响。 |
+| `run-code-guard` | `remoteWorkspaceStore` | `''` | 远程占位会话中 fail-closed 拒绝 `load_workspace_dependencies` 与未桥接的 `document_*`；`run_code` 仅在 `ptc-runtime-wsl` 已挂载并证实该会话的主机为 WSL 主机时放行（标记损坏或 `ssh-*` 等非 WSL 主机仍拒绝 `run_code`）；`present`、`document_render` 通过已路由的 `ctx.fs` 可用；`lsp` 在 WSL 执行主机上放行（由 preset 的 `lsp-wsl` 隔离组提供发行版内语言服务器），非 WSL 主机继续拒绝；`document_convert` / `document_recalculate` 在 WSL 执行主机上经输出路径桥映射为 `/mnt/<drive>/...`（校验在 `officeKit.outputDirectory` 内、拒绝显式宿主输入、daemon 实读校验），盘符被遮蔽时 fail-closed；`enter_worktree` / `exit_worktree` 与 `ctx.worktrees` 预启动/生命周期经 WSL worktree 桥在当前远程工作区仓库的 `.agents/worktrees` 内运行 daemon Git，原子切换本地占位子路径与 host cwd 并写入 `plugin:worktree/*` 记录（非 WSL 主机拒绝）。Host 会话不受影响。 |
+| `ptc-runtime-wsl` | `enabled` | `true` | 在 WSL 发行版内运行 `run_code`。该行包装根 `ptcRuntime`：cwd 或沙箱策略解析为 Layer A UNC 工作区或 Layer B 执行主机的调用，会在按发行版隔离的上游 Node PTC worker 中执行，并受会话策略对应的 `bwrap` 隔离约束（`environment-wsl-config` 保持沙箱开启时，Layer B 的 `danger-full-access` 调用仍在守护进程外层 profile 内运行）。Windows 工作区原样透传。设为 `false` 恢复上游宿主运行时，`run_code` 在 WSL 执行主机上重新被拒绝。 |
+| | `wslPath` | `wsl.exe` | `wsl.exe` 路径；留空时沿用 `wslEnvironmentPolicy` 的值。 |
+| | `nodePath` | `node` | 在发行版内启动 worker 的 Node 可执行文件；`environment-wsl-config` 设置了有效值时以其为准。 |
+| | `bootstrapNode` | `true` | 发行版 Node 缺失或不受支持时安装固定版本的托管 Node；`environment-wsl-config` 设置了有效值时以其为准。 |
+| | `nodeSource` | `https://nodejs.org/dist` | 托管 Node 引导下载所用的镜像基址。 |
+| | `ptcBootstrapPath` | `''` | 上游 `@deepseek-ai/dsh-ptc-runtime-node` worker 包（`lib/process.js`）的显式宿主路径。留空则从已安装的 DSH 宿主解析；无法解析时该行保持未激活（输出警告），`run_code` 继续被拒绝。 |
+| | `remoteWorkspaceStore` | `''` | 用于识别 Layer B 工作区的官方远程工作区占位仓库路径；空值使用默认位置。`wslEnvironmentPolicy` 设置了有效值时以其为准。 |
 | `wsl-worktree-grants` | `remoteWorkspaceStore` | `''` | 官方远程工作区占位仓库路径；为空时使用默认位置，同时覆盖 Layer A UNC 与 Layer B 占位 linked worktree 的共享 Git 目录自动授权。 |
 | `wsl-workspace-migration` | `autoMigrate` | `true`（shipped） | 首次启动时自动批量迁移旧 Layer A 工作区；设为 false 只关闭自动批量迁移，新工作区仍创建为 Layer B。该行在官方 bundle 缺失时仍挂载，以保留状态、回滚与请求队列服务。 |
 | | `defaultMode` | `b`（shipped） | `b` 为默认；`a` 是操作员紧急回退，禁用透明转 Layer B 与自动迁移。 |

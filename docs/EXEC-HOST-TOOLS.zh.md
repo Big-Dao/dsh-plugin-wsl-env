@@ -19,7 +19,7 @@
 | `bash` | `packages/shell/tool-bash` | 在发行版内执行 |
 | `read`、`write`、`edit`、`apply_patch`、`read_image` | `packages/fs/tool-fs` | 读写发行版文件系统 |
 | `glob`、`grep` | `packages/fs/tool-fs-search` | 在发行版内搜索 |
-| `run_code` | `packages/core/tool-registry-ptc` | PTC 根在主机上运行 |
+| `run_code` | `packages/core/tool-registry-ptc` | 经 `ptc-runtime-wsl` 在发行版内执行（该行未挂载时被拒绝） |
 
 这正是 WSL execution-host 示例覆盖的核心工具集。`check:upstream` 的 Leg 8
 会读取上述源码并要求 `host: 'bound'` 仍在；上游若把其中任何一个改成仅本地，
@@ -49,11 +49,20 @@ goal、schedule、subagent、team、session 列表/控制、plan mode、Cordis �
 | `terminal_*`、`user_terminal_*`（上游同样未声明 `host`） | 可用：桥接为 `host: 'independent'`，经路由后的 `subprocess-wsl` / `sandbox-wsl` 运行 |
 | `timeline_*`（`@deepseek-ai/dsh-timeline`，上游同样未声明 `host`） | 可用：`run-code-guard` 在 WSL 执行主机上将其提升为 `host: 'independent'`（含加载前已全局注册的条目，经 `ToolsService.selectBaseRoot` 覆盖）；非 WSL `ssh-*` 继续拒绝，上游补齐 `host: 'independent'` 后自动退让 |
 
-`run_code` 在上游声明了 `host: 'bound'`，但只要工作区是 Layer B 占位目录或选中了 WSL
-执行主机，`run-code-guard` 就会拒绝调用它：程序会在 Windows 宿主上运行，而其中嵌套
-的工具却指向 WSL。非 WSL 的执行主机（如 `ssh-*`）上，上述桥接工具同样被拒。
+`run_code` 在上游声明了 `host: 'bound'`，但程序本体始终在 Host 进程持有的 `ctx.ptcRuntime`
+中运行，因此仅凭选中 WSL 执行主机，只有嵌套工具调用会进入发行版，模型编写的代码却跑在
+Windows 上。`ptc-runtime-wsl` 行补上了这一缺口：它包装根运行时，把 cwd 或沙箱策略解析为
+WSL 工作区（Layer B 占位目录或选中的 WSL 主机，以及 Layer A UNC）的调用路由到上游 Node
+PTC worker——由发行版内的 Node 启动，并受会话策略对应的 `bwrap` 隔离约束。worker 的 fd 7
+控制通道经 stdio 穿越 `wsl.exe`，因为 `wsl.exe` 只转发 stdin/stdout/stderr。该行挂载且
+上游 worker 包可解析时，`run-code-guard` 放行已确认 WSL 主机上的 `run_code`，`wsl_doctor`
+不再输出 `exec-host.ptc-runtime` 告警；否则 `run_code` 在 Layer B 占位目录或选中 WSL
+主机时照旧被拒绝。非 WSL 的执行主机（如 `ssh-*`）上，上述桥接工具与 `run_code` 同样被拒。
 
-在 WSL 执行主机会话中需要 Python/Node 时，用发行版内 `bash` 安装并调用 Debian 自己的工具；
+`danger-full-access` 会话跳过逐次调用的 `bwrap` profile；在 Layer B 工作区上，只要
+`environment-wsl-config` 保持沙箱开启，worker 仍在守护进程的外层 profile 内运行。
+
+`ptc-runtime-wsl` 未挂载时，在 WSL 执行主机会话中需要 Python/Node 可用发行版内 `bash` 安装并调用；
 `document_convert` / `document_recalculate` 在默认可见 Windows 盘符时可经路径映射桥使用（解析仍发生在 Windows 宿主 OfficeKit，不在 WSL 沙箱内）；启用 `interopVisibility: masked` 或需要完全在发行版内隔离解析时，改用本地 host 或 `preset-wsl` 的 Layer A 路径。
 
 未声明 `host` 的工具在插件 Layer A provider 有机会接手之前就被拒绝。因此
@@ -92,7 +101,8 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
   终端、git、picker、preview、端口、document 与 `present` 都由插件 provider 提供。
 - **Layer B preset（默认）**：随包 `preset-wsl-exec-host` 声明 `wsl-exec-host`，
   界面显示为「标准模式（WSL）」，是新建 WSL 工作区的默认模式，也是一次性 Layer A
-  迁移的目标。它基于 0.4.1-alpha.1 standard，启用 bound `tool-bash`、禁用
+  迁移的目标。它基于 0.4.1-alpha.1 的 `ptc` preset（Agent Mode：挂载 `tool-registry-ptc`，
+  `run_code` 是唯一直接可调用的工具），启用 bound `tool-bash`、禁用
   `tool-pwsh` 与 `tool-cua`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行，仍需要官方 exec-host
   bundle。
 - **Layer B 模式**（`examples/exec-host-wsl.cordis.patch.yml` 的 New Session

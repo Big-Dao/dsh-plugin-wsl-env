@@ -148,6 +148,13 @@ check("wsl-preflight is mounted as a real top-level row", () => {
   assert.equal(row?.disabled, undefined);
 });
 
+check("ptc-runtime-wsl is mounted as a real top-level row", () => {
+  const row = byId.get("ptc-runtime-wsl");
+  assert.equal(row?.name, "dsh-plugin-wsl-env/ptc-runtime-wsl");
+  assert.equal(row?.disabled, undefined);
+  assert.equal(/** @type {Record<string, unknown> | undefined} */ (row?.config)?.enabled, true);
+});
+
 check("file-reference-local is replaced by the WSL-aware provider", () => {
   assert.equal(byId.get("file-reference-local")?.disabled, true);
   const row = byId.get("file-reference-wsl");

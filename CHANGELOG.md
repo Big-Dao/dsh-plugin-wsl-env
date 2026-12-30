@@ -23,6 +23,22 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Added
+
+- **Native `run_code` inside WSL (`ptc-runtime-wsl`)**: a new app-level row wraps the root `ctx.ptcRuntime` so a `run_code` call whose cwd or sandbox policy resolves to a WSL workspace — a Layer B placeholder, a selected WSL execution host (following worktree `host.cwd` moves), or a Layer A UNC path — runs in a per-distro upstream `NodePtcRuntime` instead of on the Windows Host. The worker is the pinned peer's own self-contained `@deepseek-ai/dsh-ptc-runtime-node/process` bundle, started by the distro's Node and confined by the same `bwrap` profile the Session policy asks for (`workspace-write`, `read-only`); a Layer B `danger-full-access` call still runs inside the daemon-style outer profile while `environment-wsl-config` keeps its sandbox on. Because `wsl.exe` forwards only stdin/stdout/stderr, the worker's inherited fd 7 control channel is carried by a stdio multiplexer: an in-distro launcher (`src/ptc-wsl-launcher.ts`) and its host handle (`src/ptc-wsl-bridge.ts`), with the worker bundle and launcher staged content-addressed under `~/.cache/dsh-wsl/ptc` (`src/ptc-wsl-stage.ts`) and re-bound read-only whenever a writable grant covers that cache. Windows workspaces pass through unchanged. `run-code-guard` now lets `run_code` through on a confirmed WSL host only while this row is active, `wsl_doctor` drops its `exec-host.ptc-runtime` warning for the same reason, and the execution-host prompt note describes `run_code` as available; with the row disabled or its worker bundle unresolvable, `run_code` stays refused exactly as before. Config: `enabled`, `wslPath`, `nodePath`, `bootstrapNode`, `nodeSource`, `ptcBootstrapPath`, `remoteWorkspaceStore` (see `docs/CONFIGURATION.md`).
+
+### Changed
+
+- **Layer B preset follows the `ptc` preset**: `preset-wsl-exec-host` now derives from the DSH `0.4.1-alpha.1` `ptc` preset (Agent Mode) — `tool-registry-ptc` mounted so `run_code` is the program entry — with bound `tool-bash` enabled, `tool-pwsh` and `tool-cua` (`exposedTool: cua`) disabled, and the plugin's doctor and LSP rows in place; its display copy now says `run_code` runs inside WSL. `scripts/check-upstream-contract.mjs` gained `auditPtcRuntimeContract`, which reads the real upstream tree for the seams that reuse depends on (the `./process` export, `NodePtcRuntime`'s inject and method surface, `LaunchConfig` `node-script` + `bootstrapPath`, fd 7 behind `DSH_SUBPROCESS_CONTROL=pipe`, `host: 'bound'`, Layer B parity with `ptc.patch.yml`, and `Context.plugin()` as the mount primitive — the source-built vendor Cordis has no `use()` alias).
+
+### Verification
+
+- Local gates on this checkout (2026-12-30), inside a real WSL distro with `bwrap` `0.11.1`:
+  - `test:coverage`: **1000 tests — 999 passed, 0 failed, 1 skipped**; global lines/branches/functions **93.17% / 86.85% / 88.37%** (134 of 131 shipped modules measured + 4 allowlisted, every module clearing the 85/70/60 floors)
+  - `test:browser` (headless Chromium): **62/62 passed, 0 failed, 0 skipped** (`client-coverage`: 20 files, lines **94.4%**, functions **89.6%**)
+  - Real-machine `run_code` end to end: the real upstream `NodePtcRuntime` (`vendor/cordis` build) wrapped by `ptc-runtime-wsl`, the worker started through the launcher inside the kernel `bwrap` profile — `workspace-write` wrote inside the workspace and got `EROFS` on `/opt` (`enforcement: "partial"`), `read-only` got `EROFS` inside the workspace too, retained variables survived between two runs of one owner, a nested `tools.*` binding round-tripped to the Host over fd 7, a Layer B `danger-full-access` call still got `EROFS` on `/opt` inside the outer profile, and a local cwd passed through to the Host runtime untouched
+  - Static & contract gates: `lint:style` (17/17 + TS hygiene), `lint:links` (817/817, 0 broken), `lint:requirements` (32/38 rows cite tests), `lint:docs` (36 files / 18 pairs / 225 schema keys, 0 drifts), `test:syntax` (131/131), `lint:build` (263 artifacts match), `lint:types`, `preset:sync`, `check:upstream --strict-upgrades` (PASS, including `auditPtcRuntimeContract`), `check:preset-release` (61 module rows resolvable)
+
 ## [0.48.0-alpha.1] - 2026-12-29
 
 Prerelease adaptation for **DSH `0.4.1-alpha.1`**. This version publishes to npm **`next`** without moving `latest` off `0.47.0`; users on DSH `0.4.0-rc.1–rc.2` stay on `0.47.0` (`@latest` / `@dsh-0.4.0`).

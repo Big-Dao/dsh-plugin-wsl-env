@@ -51,6 +51,7 @@
 import z from "@deepseek-ai/schemastery";
 import { isConfinedWslHandle } from "./environment-watch.js";
 import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
+import { isWslPtcRuntimeActive } from "./ptc-wsl-bridge.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 
@@ -199,8 +200,11 @@ const SOURCE_CONTEXT = "harness:source";
 /** Runtime-context note for Sessions whose tool calls target a WSL execution host. */
 const EXEC_HOST_TOOLS_CONTEXT = "wsl:exec-host-tools";
 
-/** Local-only tools are refused before execution on an execution-host Session. */
-const EXEC_HOST_TOOLS_NOTE = "This Session targets a WSL execution host. Local-only tools cannot run there and are refused before execution: do not call load_workspace_dependencies, run_code, or any other tool that does not declare execution-host support, third-party or built-in (they fail with HOST_UNSUPPORTED; do not retry them). present, document_render, document_convert, document_recalculate (Windows-driven Office conversion returned as /mnt/<drive> paths only when the Windows drive is visible in WSL), lsp (when the WSL LSP group is mounted; language servers run inside the distro), enter_worktree/exit_worktree (worktrees under the remote workspace repository; creation requires write access), persistent terminal tools (terminal_*, user_terminal_*), and timeline tools (timeline_*) work through the WSL bridge. Use bash inside the distro for Python/Node work (install python3 there if needed); for the local-only tools open a local-host Session or use the preset-wsl (Layer A) path.";
+/** Local-only tools are refused before execution on an execution-host Session (when `ptc-runtime-wsl` is inactive). */
+const EXEC_HOST_TOOLS_NOTE_NO_PTC = "This Session targets a WSL execution host. Local-only tools cannot run there and are refused before execution: do not call load_workspace_dependencies, run_code, or any other tool that does not declare execution-host support, third-party or built-in (they fail with HOST_UNSUPPORTED; do not retry them). present, document_render, document_convert, document_recalculate (Windows-driven Office conversion returned as /mnt/<drive> paths only when the Windows drive is visible in WSL), lsp (when the WSL LSP group is mounted; language servers run inside the distro), enter_worktree/exit_worktree (worktrees under the remote workspace repository; creation requires write access), persistent terminal tools (terminal_*, user_terminal_*), and timeline tools (timeline_*) work through the WSL bridge. Use bash inside the distro for Python/Node work (install python3 there if needed); for the local-only tools open a local-host Session or use the preset-wsl (Layer A) path.";
+
+/** Local-only tools are refused before execution on an execution-host Session (when `ptc-runtime-wsl` is active). */
+const EXEC_HOST_TOOLS_NOTE_WITH_PTC = "This Session targets a WSL execution host. Local-only tools cannot run there and are refused before execution: do not call load_workspace_dependencies or any other tool that does not declare execution-host support, third-party or built-in (they fail with HOST_UNSUPPORTED; do not retry them). run_code executes inside the WSL distro via ptc-runtime-wsl under the Session's WSL sandbox policy. present, document_render, document_convert, document_recalculate (Windows-driven Office conversion returned as /mnt/<drive> paths only when the Windows drive is visible in WSL), lsp (when the WSL LSP group is mounted; language servers run inside the distro), enter_worktree/exit_worktree (worktrees under the remote workspace repository; creation requires write access), persistent terminal tools (terminal_*, user_terminal_*), and timeline tools (timeline_*) work through the WSL bridge. For local-only tools open a local-host Session or use the preset-wsl (Layer A) path.";
 
 /** The qualification that keeps a WSL policy line from claiming full isolation. */
 const PARTIAL_NOTE = "bwrap enforcement is \"partial\": WSL interop to Windows is outside it.";
@@ -566,9 +570,12 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
             } catch { /* fall back to the recorded preset */ }
             const preset = agent.session?.header?.agentPreset;
             if (hostId === undefined ? preset !== "wsl-exec-host" : !hostId.startsWith("wsl-")) return "";
+            const note = isWslPtcRuntimeActive(ctx) || isWslPtcRuntimeActive(agentCtx)
+              ? EXEC_HOST_TOOLS_NOTE_WITH_PTC
+              : EXEC_HOST_TOOLS_NOTE_NO_PTC;
             return hostId === undefined
-              ? `${EXEC_HOST_TOOLS_NOTE} (Execution host: wsl-*)`
-              : `${EXEC_HOST_TOOLS_NOTE} (Execution host: ${hostId})`;
+              ? `${note} (Execution host: wsl-*)`
+              : `${note} (Execution host: ${hostId})`;
           },
         });
         if (typeof systemPrompt.section === "function") {

@@ -950,9 +950,24 @@ directories proceed.
     explicit `hostId`, so `windows-paths` injects mapped-drive guidance only
     for Layer A and suppresses preview-strip fetching/rendering on remote
     sessions.
-- **Capabilities still bounded upstream and fail-closed**: `run_code` (local
-  Windows PTC TS VM) and `load_workspace_dependencies` (Windows host payload).
-  The
+- **`run_code` runs inside the distro through `ptc-runtime-wsl`**: the row
+  wraps the root `ptcRuntime` and starts the upstream Node PTC worker inside
+  the target distro (the distro's own Node, the worker bundle and launcher
+  staged content-addressed under `~/.cache/dsh-wsl/ptc`), confined by the
+  Session policy's `bwrap` profile on Layer A and Layer B; a Layer B
+  `danger-full-access` call still runs inside the daemon's outer profile while
+  `environment-wsl-config` keeps its sandbox on, and `$HOME/.cache/dsh-wsl`
+  is re-bound read-only whenever a writable grant covers it. Limits: the
+  worker needs a usable `bwrap` for confined modes (missing `bwrap` fails
+  closed, as every other confined path does); the distro needs Node (the
+  managed bootstrap can install it); and the row stays inactive, leaving
+  `run_code` refused, when the upstream worker bundle cannot be resolved.
+  Confinement is reported `enforcement: "partial"` like every other WSL
+  `bwrap` profile — WSL interop to Windows is outside it.
+- **Capabilities still bounded upstream and fail-closed**:
+  `load_workspace_dependencies` (Windows host payload), and `run_code`
+  whenever `ptc-runtime-wsl` is not mounted or its worker bundle cannot be
+  resolved. The
   multi-distro/architecture real-desktop matrix remains incomplete.
 - **Third-party plugin tools omitting `ToolDefinition.host` are refused by
   upstream with `HOST_UNSUPPORTED` before policy**: `dsh-plugin-wsl-env` does

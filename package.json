@@ -115,6 +115,10 @@
       "default": "./lib/preset-meta.js"
     },
     "./preflight/locale/*.json": "./locale/preflight/*.json",
+    "./ptc-runtime-wsl": {
+      "types": "./lib/ptc-runtime-wsl.d.ts",
+      "default": "./lib/ptc-runtime-wsl.js"
+    },
     "./sandbox-provider": {
       "types": "./lib/sandbox-provider.d.ts",
       "default": "./lib/sandbox-provider.js"

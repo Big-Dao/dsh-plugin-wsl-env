@@ -1204,6 +1204,7 @@ export class WslShellExecutor
    * @returns the live shell process handle.
    */
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
+    spec.signal?.throwIfAborted();
     const config = this.wslConfig;
     const resolved = await this.withDefaultWorkdir(spec);
     const distro = await this.distroForRequest(resolved.workdir, resolved.sandboxPolicy, configuredCwd(config));
@@ -1221,10 +1222,14 @@ export class WslShellExecutor
       && config.networkIsolation === "none"
       && resolved.sandboxPolicy !== undefined
       && resolved.sandboxPolicy.mode !== "danger-full-access";
+    resolved.signal?.throwIfAborted();
     if (config.agent) {
       try {
         return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices);
       } catch (error) {
+        // Caller cancellation during preparation rejects with the caller's
+        // reason and never falls back to a one-shot launch.
+        if (resolved.signal?.aborted === true) resolved.signal.throwIfAborted();
         // Only an out-of-service agent that never took the command falls
         // back; anything else (a cwd refusal, a sandbox refusal, a command
         // whose state is unknown) is the command's own verdict.
@@ -1298,6 +1303,7 @@ export class WslShellExecutor
     const useScope = await this.wantsSessionRuntime(distro);
     const runtime = useScope ? this.sessionRuntimeFor(sandboxEnabled ? policy : undefined, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices) : undefined;
     const agent = runtime !== undefined ? runtime.agent : await this.executionAgent(distro);
+    resolved.signal?.throwIfAborted();
     // A session runtime's own bwrap profile applies the mounts, so the
     // command must NOT be wrapped a second time: the per-command probe still
     // runs (it is the bwrap availability check and the denial facts), but its

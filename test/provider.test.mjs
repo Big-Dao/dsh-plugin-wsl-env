@@ -2094,7 +2094,7 @@ check("linuxOf falls back to the display spelling when the identity is not a dis
   assert.equal(fs.linuxOf({ displayPath: "C:\\x", targetKey: FsTargetKey("C:\\x") }), "C:\\x", "the fallback keeps the display form");
 });
 
-check("a caller abort settles as aborted:true, not as an infrastructure rejection", async () => {
+check("a caller abort rejects during preparation and settles mid-flight as aborted:true", async () => {
   const { executor } = makeExecutor();
   const controller = new AbortController();
   let dispatched = false;
@@ -2104,12 +2104,13 @@ check("a caller abort settles as aborted:true, not as an infrastructure rejectio
       throw new Error("a pre-aborted command must not dispatch");
     },
   });
-  controller.abort(new Error("caller cancelled"));
-  const execution = await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal }));
-  const result = await execution.result();
-  assert.equal(result.aborted, true, "caller cancellation resolves with aborted: true, like executeOneShot");
-  assert.equal(result.timedOut, false);
-  assert.equal(execution.status, "killed");
+  const reason = new Error("caller cancelled");
+  controller.abort(reason);
+  await assert.rejects(
+    () => executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal })),
+    (error) => error === reason,
+    "pre-aborted caller cancellation rejects execute() with the caller reason, matching executeOneShot",
+  );
   assert.equal(dispatched, false, "an already-aborted command never reaches the resident");
 
   // Mid-flight cancellation resolves with the same aborted shape.

@@ -710,3 +710,73 @@ test("caller abort carrying BASH_TIMEOUT reason is classified as aborted, not ti
   assert.equal(result.aborted, true, "caller cancellation stays aborted even with BASH_TIMEOUT message");
   assert.equal(result.timedOut, false, "caller cancellation is never misclassified as timedOut");
 });
+
+test("pre-aborted caller signal rejects execute() with the caller reason without booting agent or fallback", async () => {
+  for (const label of ["user cancelled", "BASH_TIMEOUT"]) {
+    const { executor } = makeExecutor({ sandbox: false });
+    let agentCalls = 0;
+    let oneShots = 0;
+    executor.executionAgent = () => {
+      agentCalls += 1;
+      throw new Error("should not resolve executionAgent");
+    };
+    executor.executeOneShot = asOneShotFactory(async () => {
+      oneShots += 1;
+      return asShellExecution(makeFakeExecutionHandle());
+    });
+    const caller = new AbortController();
+    const reason = new Error(label);
+    caller.abort(reason);
+    await assert.rejects(
+      () => executor.execute(spec({ signal: caller.signal, timeoutMs: 60_000 })),
+      (error) => error === reason,
+      `pre-aborted execute() rejects with exact reason (${label})`,
+    );
+    assert.equal(agentCalls, 0, "pre-aborted execute() never touches executionAgent");
+    assert.equal(oneShots, 0, "pre-aborted execute() never falls back to executeOneShot");
+  }
+});
+
+test("caller abort during executionAgent preparation rejects execute() with caller reason and no fallback", async () => {
+  const { executor } = makeExecutor({ sandbox: false });
+  let execCalls = 0;
+  let oneShots = 0;
+  const caller = new AbortController();
+  const reason = new Error("BASH_TIMEOUT");
+  executor.executionAgent = () => asAgent(new Promise((resolve) => {
+    caller.abort(reason);
+    resolve(asAgent({
+      exec: () => {
+        execCalls += 1;
+        return Promise.resolve({ exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } });
+      },
+    }));
+  }));
+  executor.executeOneShot = asOneShotFactory(async () => {
+    oneShots += 1;
+    return asShellExecution(makeFakeExecutionHandle());
+  });
+  await assert.rejects(
+    () => executor.execute(spec({ signal: caller.signal, timeoutMs: 60_000 })),
+    (error) => error === reason,
+    "mid-preparation abort rejects execute() with exact caller reason",
+  );
+  assert.equal(execCalls, 0, "mid-preparation abort never dispatches agent.exec");
+  assert.equal(oneShots, 0, "mid-preparation abort never falls back to executeOneShot");
+});
+
+test("caller abort after done and before first result() read does not alter agent result", async () => {
+  const { executor } = makeExecutor({ sandbox: false });
+  const caller = new AbortController();
+  executor.executionAgent = () => asAgent({
+    exec: () => Promise.resolve({ exitCode: 0, stdout: Buffer.from("done-ok"), stderr: Buffer.alloc(0), truncated: { stdout: false, stderr: false } }),
+  });
+  const ex = await executor.execute(spec({ signal: caller.signal, timeoutMs: 60_000 }));
+  await ex.done;
+  caller.abort(new Error("late cancel"));
+  const result = await ex.result();
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.aborted, false);
+  assert.equal(result.timedOut, false);
+  assert.equal(result.stdout.text, "done-ok");
+});

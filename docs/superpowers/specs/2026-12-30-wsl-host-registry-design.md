@@ -55,8 +55,10 @@
 
 只依赖 `Context` 类型，与 `paths.ts` 同级，不是 cordis 行。
 
-- `isWslHost(ctx, handle): boolean` —— 注册表命中 → true；否则回退 `/^wsl-/i`。回退保证 `environment-wsl` 行被禁用时行为与今天一致。
-- `distroForHandle(ctx, handle): string | undefined` —— 注册表取发行版；否则 `distroFromWslHandle(handle)`（即切 `wsl-` 前缀）；都没有 → undefined。
+- `isWslHost(ctx, handle): boolean` —— 注册表命中 → true；否则 confined 标记命中 → true；否则回退 `/^wsl-/i`。回退保证 `environment-wsl` 行被禁用时行为与今天一致。
+- 发行版解析不新造函数：既有的 `provider-common.resolveExecHostDistro(ctx, handle)`（7 处调用共用）改为**注册表优先**，再退 displayName 启发式、再退 `distroFromWslHandle`。新模块只导出注册表读取 `wslHostDistro(ctx, handle)`（仅注册表，未命中 → undefined）供其调用。
+
+> 实施计划阶段的精炼（已与设计意图一致）：`isWslHost` 的回退还包含 confined 标记——它是所有旧谓词的严格超集，保证任何只打 confined 标记的旧夹具零回归。
 - `wslHostHandles(ctx): string[]` —— 注册表全部 handle ∪ `execHosts.list()` 中前缀匹配的条目。
 
 所有读取经 `unwrapCordisTarget`；`ctx.get("execHosts")` 为空时三个查询分别退化为前缀 / 前缀 / 空数组。
@@ -77,8 +79,13 @@
 | 8 | `remote-workspace-entry-route.ts` 宿主筛选 | 前缀过滤 `list()` | `wslHostHandles(ctx)` |
 | 9 | `remote-workspace-entry-route.ts` `distroOf` 及两处裸正则 | displayName → 前缀 | `distroForHandle(ctx, host) ?? displayName`；裸正则 → `isWslHost(ctx, …)` |
 | 10 | `workspace-migration.ts` `hasWslHost` | `some(前缀)` | `wslHostHandles(ctx).length > 0` |
+| 11 | `provider-common.ts` `resolveExecHostDistro` | displayName → 切前缀 | `wslHostDistro(ctx, h) ?? displayName ?? distroFromWslHandle(h)`——发行版解析的单一来源，7 处调用自动受益 |
+| 12 | `wsl-host-handle.ts` `resolveWslHostHandle` | 非 `wsl-` 形状一律 `invalid` | 已注册的任意形状 handle 可解析；形状检查只对未注册名生效 |
+| 13 | `run-code-guard.ts` `resolveWslDistroForHost` | 第三份 displayName → 前缀链 | 删除，改调 `resolveExecHostDistro` |
 
 `wsl-host-skills.ts` 的 `defaultIsWslHost` 同样删除改用共享版，`HostUserSkillsOptions.isWslHost` 测试缝保留。
+
+#11–#13 为编写实施计划时核出的遗漏：它们是「发行版名从哪来」与「handle 形状是否合法」的既有枢纽，不改则自定义 handle 在 `sandbox-provider`、`wsl-filesystem`、`wsl-shell`、`wsl-worktree-service` 等处仍会解析错发行版。已知边界：`workspace-migration-plan.ts` 从 UNC 路径按 `wsl-${distro}` 请求 handle，自定义 handle 不会从 UNC 路径被发现。
 
 **两个顺带的行为修正**：
 

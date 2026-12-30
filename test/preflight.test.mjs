@@ -14,12 +14,16 @@
 
 import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../lib/preflight.js";
+import { registerWslHost } from "../lib/environment-watch.js";
 import { skillRootProblems } from "../lib/preflight.js";
+import { hostSkillRootMappingAdvisory } from "../lib/preflight.js";
 import { bwrapFailure } from "../lib/sandbox-core.js";
 
 if (process.platform === "win32") {
@@ -107,6 +111,17 @@ const wireCtx = (f) => ({
   /** @param {string} name - the service name. */
   get: (name) => name === "agents" ? f.agents : name === "fs" ? f.fs : undefined,
   on: f.on,
+});
+
+/**
+ * `wireCtx`, plus an `execHosts` face so the WSL host registry is reachable.
+ * @param {ReturnType<typeof fakeCtx>} f - the stand-in.
+ * @param {object} execHosts - the registry carrier.
+ * @returns {Record<string, unknown>} the apply-ready context.
+ */
+const wireCtxWithHosts = (f, execHosts) => ({
+  ...wireCtx(f),
+  get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : /** @type {{ get: (name: string) => unknown }} */ (wireCtx(f)).get(name),
 });
 
 /**
@@ -621,5 +636,78 @@ await check("the skill-root notice uses its own name and never clobbers the bloc
   assert.equal(f.warns.some((line) => /bwrap is not usable/u.test(line)), true);
 });
 
-await rm(dir, { recursive: true, force: true });
-summary("preflight");
+test("hostSkillRootMappingAdvisory reports only distro-native sessions and only unmapped existing roots", () => {
+  const env = { DSH_AGENTS_HOME: "/opt/agents" };
+  const agentsRoot = join("/opt/agents", "skills");
+  assert.equal(hostSkillRootMappingAdvisory(false, env, "/home/u", (p) => p === agentsRoot), undefined, "a Host session reads host roots through the host fs; no mapping needed");
+  assert.equal(hostSkillRootMappingAdvisory(true, env, "/home/u", () => false), undefined, "nothing unmapped exists");
+  const advisory = hostSkillRootMappingAdvisory(true, env, "/home/u", (p) => p === agentsRoot);
+  assert.match(advisory ?? "", /no-wsl-mount-mapping/u);
+  assert.match(advisory ?? "", /DSH_AGENTS_HOME/u, "the remedy is in the advisory");
+});
+
+test("a distro-native session is told which host skill roots have no /mnt mapping", async () => {
+  // A Layer B placeholder workspace: the header cwd is a Windows placeholder
+  // path that maps through the store, which is what marks the session distro-native.
+  const store = join(dir, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  const wslPath = await fakeWsl("wsl-preloadmap.exe", join(dir, "absent-map"));
+  const f = fakeCtx();
+  /** @type {Array<{name: string, order: number, text: () => string}>} */
+  const contexts = [];
+  /** @type {(names: string[], install: (scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void) => void} */
+  const injectPrompt = (_names, install) => install({ systemPrompt: { context: (entry) => contexts.push(entry) } });
+  const previous = process.env.DSH_AGENTS_HOME;
+  // The provider reads `<DSH_AGENTS_HOME>/skills`: an existing POSIX root with no
+  // drive letter is exactly the unmapped root the advisory names.
+  mkdirSync(join(dir, "skills"));
+  process.env.DSH_AGENTS_HOME = dir;
+  try {
+    await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, remoteWorkspaceStore: store });
+    await f.fire({ agent: { id: "a-map", session: { header: { cwd: placeholder } }, ctx: { inject: injectPrompt } } }, 250);
+    // Gate on the condition, not a timer: under a full-suite load the fake-wsl
+    // probes can outlast any fixed delay, so poll for the entry itself.
+    await waitFor(() => contexts.some((candidate) => candidate.name === "wsl-preflight-skill-roots-mapping"));
+    const entry = contexts.find((candidate) => candidate.name === "wsl-preflight-skill-roots-mapping");
+    assert.ok(entry, "the mapping notice landed in the session");
+    assert.match(entry.text(), /no-wsl-mount-mapping/u);
+  } finally {
+    if (previous === undefined) delete process.env.DSH_AGENTS_HOME;
+    else process.env.DSH_AGENTS_HOME = previous;
+  }
+});
+
+test("a placeholder host registered under a custom handle resolves its distro through the registry", async () => {
+  const store = join(dir, "store-custom");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: "/home/u/project", directory: "project" }));
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  // The fake wsl.exe appends every argv to a log so the distro actually probed can be asserted.
+  const wslPath = join(dir, "wsl-precustom.exe");
+  await writeFile(wslPath, '#!/bin/sh\nprintf "%s\\n" "$*" >> "' + join(dir, 'custom-invocations.log') + '"\ncase "$*" in\n  *--running*) printf "ubuntu\\r\\n" ;;\n  *loginctl*) printf "ok" ;;\n  *) exit 0 ;;\nesac\n', { mode: 0o755 });
+  const f = fakeCtx();
+  try {
+    await apply(/** @type {never} */ (wireCtxWithHosts(f, execHosts)), { distro: "", wslPath, sandbox: true, remoteWorkspaceStore: store });
+    await f.fire({ agent: { id: "a-custom", session: { header: { cwd: placeholder } }, ctx: { inject: () => {} } } });
+    const log = () => join(dir, "custom-invocations.log");
+    // Gate on the condition, never a fixed delay: poll until the log names the distro.
+    await waitFor(() => existsSync(log()) && readFileSync(log(), "utf8").includes("-d ubuntu"));
+    const invocations = readFileSync(log(), "utf8").split(/\r?\n/u).filter((line) => line.length > 0);
+    assert.ok(!invocations.some((args) => /-d my-distro/u.test(args)), "the handle itself is never mistaken for the distro");
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
+// `node:test` runs the queued test() bodies while this module is still
+// evaluating, so a top-level `await rm(dir)` here races them and can delete a
+// test's scratch directory mid-flight (observed as a flaky mapping notice).
+// The after() hook runs once every test has settled.
+after(async () => {
+  await rm(dir, { recursive: true, force: true });
+  summary("preflight");
+});

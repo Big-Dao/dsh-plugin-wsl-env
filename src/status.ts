@@ -64,6 +64,7 @@ import { runDoctorCli } from "./wsl-doctor-command.js";
 import { mergeAutoPresetSeam, mergeSessionModeSeam } from "./doctor-live.js";
 import { runtimePreparationSnapshots, workspaceChangesDiagnosticSnapshots, type RuntimePreparationEvent, type WorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 import { DEFAULT_ELECTRON_DOWNLOAD_SOURCE } from "./environment-electron-runtime.js";
+import { wslHostHandles } from "./wsl-hosts.js";
 import { installMessagesLocale, messagesLocale, t } from "./messages.js";
 import { mergeTakeoverReport, takeoverSnapshot, type TakeoverSnapshot } from "./takeover-report.js";
 
@@ -846,7 +847,8 @@ function optionalService(ctx: StatusContext, name: string): Record<string, unkno
  */
 export function remoteWorkspaceHealth(ctx: StatusContext): RemoteWorkspaceHealth {
   const registry = optionalService(ctx, "execHosts");
-  const hosts = typeof registry?.list === "function" ? (registry.list as () => Array<{ handle?: unknown }>)().map((entry) => String(entry.handle)).filter((handle) => handle.startsWith("wsl-")) : [];
+  // Registered custom handles are WSL hosts too; the `wsl-` prefix alone misses them.
+  const hosts = registry === undefined ? [] : wslHostHandles(ctx);
   const fs = optionalService(ctx, "fs");
   const policy = optionalService(ctx, "execHostPolicy");
   const runtimeService = optionalService(ctx, "wslEnvironmentRuntime");

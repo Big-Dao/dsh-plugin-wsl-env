@@ -26,7 +26,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, entryText, policyText, posixPath, rewriteQuotedUnc } from "../lib/cwd-prompt.js";
-import { markConfinedWslEnvironment } from "../lib/environment-watch.js";
+import { markConfinedWslEnvironment, registerWslHost } from "../lib/environment-watch.js";
 import { markWslPtcRuntimeActive } from "../lib/ptc-wsl-bridge.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\you\\proj";
@@ -501,6 +501,24 @@ check("a WSL execution-host session switches exec-host-tools guidance when ptc-r
   }
   const inactiveText = String(note.text({ agent }));
   assert.match(inactiveText, /do not call load_workspace_dependencies, run_code/u);
+});
+
+check("a registered custom handle gets the execution-host note the wsl- prefix alone would withhold", () => {
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  /** @type {Array<[string, unknown]>} */
+  const events = [];
+  const ctx = {
+    .../** @type {Record<string, unknown>} */ (fakeCtx(events)),
+    get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : name === "agents" ? undefined : undefined,
+  };
+  apply(/** @type {any} */ (ctx));
+  const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+  const { agent, entries } = fakeAgent(UNC, { get: () => POSIX, host: () => ({ id: "my-distro", cwd: POSIX }) });
+  hook({ agent });
+  const note = /** @type {Record<string, any> | undefined} */ (entries().find((entry) => entry.name === "wsl:exec-host-tools"));
+  assert.ok(note !== undefined);
+  assert.match(String(note.text({ agent })), /\(Execution host: my-distro\)/u, "the registry, not the handle spelling, decides");
 });
 
 check("a Layer B session tracks dynamic worktree moves in working-directory:current and sandbox:policy", () => {

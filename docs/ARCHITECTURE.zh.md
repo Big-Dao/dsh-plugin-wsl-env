@@ -315,7 +315,9 @@ src/doctor-process.ts        the bounded doctor subprocess collector shared by t
                              report and command runners
 src/doctor-report.ts         in-process doctor collector used by the tool
 src/environment-watch.ts     in-app doctor watch for a mounted ctx.execHosts
-                             registry with confined/unconfined handle status
+                             registry with confined/unconfined handle status.
+                             并把每个 WSL handle 及其发行版（不论是否 confined）
+                             登记到注册表，供 wsl-hosts.ts 的共享查询读取。
 src/environment-daemon-stage.ts
                              daemon/bwrap-shim content-addressed staging,
                              protocol banner parse, Node range check
@@ -473,6 +475,7 @@ src/wsl-doctor-command.ts    the `/wsl-doctor` UI command row (spawns the
                              standalone doctor CLI)
 src/wsl-doctor-tool.ts       the `wsl_doctor` model tool row (in-process diagnosis)
 src/wsl-filesystem.ts        WslFileSystem (ctx.fs)
+src/wsl-hosts.ts             WSL host registry queries (isWslHost / wslHostDistro / wslHostHandles)
 src/wsl-host-skills.ts       Windows-host user skills for Layer B WSL-only lookups
 src/wsl-shell.ts             WslShellExecutor (ctx.shell)
 src/wsl.ts                   wsl.exe interop primitives (no DSH imports)

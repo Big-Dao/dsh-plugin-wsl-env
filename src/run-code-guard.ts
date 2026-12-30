@@ -18,12 +18,11 @@
 import { posix } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
-import { environmentSnapshot } from "./environment-watch.js";
 import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 import { runWithWslLspContext } from "./lsp-confinement.js";
 import { isPosixAbsolute, isWslUnc, posixToUnc } from "./paths.js";
 import { isWslPtcRuntimeActive } from "./ptc-wsl-bridge.js";
-import { distroFromWslHandle } from "./remote-terminal.js";
+import { resolveExecHostDistro } from "./provider-common.js";
 import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import {
   createOfficePathProbe,
@@ -37,6 +36,7 @@ import {
   type OfficePathProbe,
 } from "./office-output-bridge.js";
 import { WslWorktreeBridge, WSL_WORKTREE_TOOLS, WslWorktreeError } from "./wsl-worktree.js";
+import { isWslHost } from "./wsl-hosts.js";
 import {
   ensureLocalWorktreePlaceholderDir,
   installWslWorktreeServiceBridge,
@@ -274,7 +274,7 @@ function denialReason(toolName: string, value: string, detail?: string): string 
 export interface RemoteRunCodeDenialOptions {
   /** True only when `ptc-runtime-wsl` is active in this composition root. */
   readonly wslPtcActive?: boolean;
-  /** Optional host-handle predicate; defaults to `/^wsl-/iu`. */
+  /** Optional host-handle predicate; callers that hold a ctx pass isWslHostHandle, which consults the WSL host registry. The bare default is the wsl-<distro> convention for callers without a context. */
   readonly isWslHost?: (hostId: string) => boolean;
 }
 
@@ -299,7 +299,7 @@ export function remoteRunCodeDenial(
   const localOnly = isRemoteLocalOnlyTool(toolName);
   if (!localOnly) return undefined;
   const allowWslPtc = toolName === "run_code" && options?.wslPtcActive === true;
-  const isWslHost = (hostId: string): boolean => options?.isWslHost !== undefined
+  const hostIsWsl = (hostId: string): boolean => options?.isWslHost !== undefined
     ? options.isWslHost(hostId)
     : /^wsl-/iu.test(hostId);
   const explicitHostId = typeof host?.id === "string" && host.id.length > 0 ? host.id : undefined;
@@ -308,7 +308,7 @@ export function remoteRunCodeDenial(
     try {
       const mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
       if (mapped !== undefined) {
-        if (allowWslPtc && isWslHost(mapped.host) && (explicitHostId === undefined || isWslHost(explicitHostId))) {
+        if (allowWslPtc && hostIsWsl(mapped.host) && (explicitHostId === undefined || hostIsWsl(explicitHostId))) {
           return undefined;
         }
         return denialReason(toolName, candidate);
@@ -325,11 +325,8 @@ export function remoteRunCodeDenial(
   }
   if (host !== undefined && host !== null) {
     const target = typeof host.cwd === "string" ? host.cwd : cwd;
-    if (explicitHostId !== undefined && isWslHost(explicitHostId)) {
+    if (explicitHostId !== undefined && hostIsWsl(explicitHostId)) {
       if (allowWslPtc) return undefined;
-      return denialReason(toolName, target, `execution host ${explicitHostId}`);
-    }
-    if (explicitHostId !== undefined && /^wsl-/iu.test(explicitHostId)) {
       return denialReason(toolName, target, `execution host ${explicitHostId}`);
     }
     if (typeof host.cwd === "string" && (isPosixAbsolute(host.cwd) || isWslUnc(host.cwd))) {
@@ -358,45 +355,21 @@ function workingDirectoryOf(ctx: Context): WorkingDirectorySlice | undefined {
   }
 }
 
+/**
+ * Whether `hostId` is one of this plugin's WSL execution hosts, per the shared
+ * registry query. The former placeholder-marker source was retired as
+ * tautological: it only vouched for a marker whose host already satisfied
+ * `isWslHost`, which is the whole answer. `_config`, `_cwd` and `_localPath`
+ * stay in the signature for the ten call sites.
+ */
 function isWslHostHandle(
   ctx: Context,
-  config: RunCodeGuardConfig,
+  _config: RunCodeGuardConfig,
   hostId: string,
-  cwd: string,
-  localPath: string | undefined,
+  _cwd: string,
+  _localPath: string | undefined,
 ): boolean {
-  if (/^wsl-/iu.test(hostId)) return true;
-  if (environmentSnapshot(ctx).confinedHandles?.includes(hostId)) return true;
-  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
-  for (const candidate of [cwd, localPath]) {
-    if (typeof candidate !== "string" || candidate.length === 0) continue;
-    try {
-      const mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
-      if (mapped !== undefined && mapped.host === hostId && /^wsl-/iu.test(mapped.host)) return true;
-    } catch {
-      // Unreadable markers fail closed below.
-    }
-  }
-  return false;
-}
-
-function resolveWslDistroForHost(ctx: Context, hostId: string): string {
-  const lookup = (ctx as { get?: (name: string) => unknown }).get;
-  if (typeof lookup === "function") {
-    try {
-      const registry = lookup.call(ctx, "execHosts") as {
-        get?: (handle: string) => { displayName?: unknown } | undefined;
-        list?: () => Array<{ handle?: unknown; displayName?: unknown }>;
-      } | undefined;
-      const entry = registry?.get?.(hostId)
-        ?? registry?.list?.().find((candidate) => String(candidate.handle) === hostId);
-      const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
-      if (display.length > 0 && !/\s/u.test(display)) return display;
-    } catch {
-      // Fall through to the default wsl-<distro> handle convention.
-    }
-  }
-  return distroFromWslHandle(hostId);
+  return isWslHost(ctx, hostId);
 }
 
 /**
@@ -445,7 +418,7 @@ export function rewriteTerminalOpenArgs(
       const rel = posix.relative(root, normalized);
       return { ...record, cwd: rel.length === 0 ? "." : rel };
     }
-    const distro = resolveWslDistroForHost(ctx, mapped.host);
+    const distro = resolveExecHostDistro(ctx, mapped.host);
     if (distro.length > 0) {
       return { ...record, cwd: posixToUnc(distro, normalized) };
     }

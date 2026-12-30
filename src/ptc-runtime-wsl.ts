@@ -25,7 +25,6 @@ import type { SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandb
 import { SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { resolveAllowedDevices, validateAllowDevicesConfig } from "./allowed-devices.js";
 import { bwrapArgvPrefix, type AllowedDeviceName } from "./bwrap.js";
-import { environmentSnapshot } from "./environment-watch.js";
 import { ensureDistroNode } from "./environment-node-bootstrap.js";
 import { installFacadeMethodStacked, unwrapCordisTarget, type StackMethod } from "./facade-method-stack.js";
 import { isPosixAbsolute, isWslUnc, linuxPathContains, normalizeLinuxPath, posixToUnc, uncToPosix } from "./paths.js";
@@ -39,6 +38,7 @@ import { WslSandbox } from "./sandbox.js";
 import { masksInterop, SOCKET_ISOLATION_VALUES, SocketIsolationError, socketMasksFor as resolveSocketMasks, type SocketIsolation } from "./socket-isolation.js";
 import { writableRootsForDistro } from "./writable-roots.js";
 import { DEFAULT_WSL_PATH, linuxHomePath, runCapture } from "./wsl.js";
+import { isWslHost } from "./wsl-hosts.js";
 
 /** Cordis loader row name. */
 export const name = "ptc-runtime-wsl";
@@ -210,11 +210,6 @@ function readEffectiveEnvPolicy(ctx: Context, config: PtcRuntimeWslConfig): Effe
   };
 }
 
-function isWslHostId(ctx: Context, hostId: string): boolean {
-  if (/^wsl-/iu.test(hostId)) return true;
-  return environmentSnapshot(ctx).confinedHandles?.includes(hostId) === true;
-}
-
 function resolveDistroName(ctx: Context, hostId: string): string {
   const resolved = resolveExecHostDistro(ctx, hostId);
   if (resolved.length > 0) return resolved;
@@ -301,7 +296,7 @@ export function resolveWslPtcTarget(
         const host = wd.host(session);
         const hostId = typeof host?.id === "string" ? host.id : "";
         if (hostId.length > 0) {
-          if (!isWslHostId(ctx, hostId)) return undefined;
+          if (!isWslHost(ctx, hostId)) return undefined;
           const distro = resolveDistroName(ctx, hostId);
           if (distro.length === 0) return undefined;
           const hostCwd = typeof host?.cwd === "string" && isPosixAbsolute(host.cwd)
@@ -356,7 +351,7 @@ export function resolveWslPtcTarget(
   }
   const primary = mappedCwd ?? mappedRoot;
   if (primary !== undefined) {
-    if (!isWslHostId(ctx, primary.host)) return undefined;
+    if (!isWslHost(ctx, primary.host)) return undefined;
     const distro = resolveDistroName(ctx, primary.host);
     if (distro.length === 0) return undefined;
     return {

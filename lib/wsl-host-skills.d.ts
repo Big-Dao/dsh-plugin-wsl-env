@@ -125,7 +125,37 @@ export interface HostUserSkillsOptions {
     readonly toLinuxPath?: (windowsPath: string) => string | undefined;
     /** Whether a host handle names a WSL execution host; defaults to the plugin handle convention. */
     readonly isWslHost?: (ctx: Context, host: string) => boolean;
+    /** Existence probe for the unmapped-root warning; defaults to `existsSync`. */
+    readonly exists?: (path: string) => boolean;
 }
+/** Optional explicit roots; production leaves this empty and reads the environment. */
+export interface HostUserSkillRootOverrides {
+    readonly dshHome?: string | undefined;
+    readonly agentsHome?: string | undefined;
+}
+/**
+ * The Windows host user skill roots upstream would read: `$DSH_HOME/skills` and
+ * `$DSH_AGENTS_HOME/skills`, each falling back to `<home>/.dsh` / `<home>/.agents`.
+ * @param env - the environment the variables come from.
+ * @param home - the host user home.
+ * @param overrides - explicit roots for tests.
+ * @returns the two skill directories.
+ */
+export declare function hostUserSkillRoots(env: Readonly<Record<string, string | undefined>>, home: string, overrides?: HostUserSkillRootOverrides): {
+    readonly dsh: string;
+    readonly agents: string;
+};
+/**
+ * Host user skill roots that exist but have no `/mnt/<drive>` view in the
+ * distro, so `wsl-host-skills` skips them wholesale. An absent root is "no
+ * skills", not a failure, and is not reported.
+ * @param env - the environment the variables come from.
+ * @param home - the host user home.
+ * @param overrides - explicit roots for tests.
+ * @param exists - existence probe; defaults to `existsSync`.
+ * @returns `root (no-wsl-mount-mapping)` for every unmapped existing root.
+ */
+export declare function hostSkillRootMappingProblems(env: Readonly<Record<string, string | undefined>>, home?: string, overrides?: HostUserSkillRootOverrides, exists?: (path: string) => boolean): string[];
 /**
  * Create the Windows-host user-skills provider for WSL-only-machine lookups.
  * @param ctx - plugin context, read only for WSL handle detection and warning logs.

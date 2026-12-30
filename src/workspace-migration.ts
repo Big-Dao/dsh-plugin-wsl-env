@@ -10,6 +10,7 @@ import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import type { WorkspaceRegistry } from "@deepseek-ai/dsh-workspace";
 import z from "@deepseek-ai/schemastery";
 import { rollbackWorkspaceMigration, runWorkspaceMigration, type WorkspaceMigrationConfig } from "./workspace-migration-core.js";
+import { wslHostHandles } from "./wsl-hosts.js";
 import {
   readMigrationJournal, readMigrationRequests, writeMigrationRequests,
   workspaceMigrationPaths, type WorkspaceMigrationJournal, type WorkspaceMigrationPaths,
@@ -198,9 +199,9 @@ export class WorkspaceMigrationService {
   }
 }
 
-function hasWslHost(ctx: Context): boolean {
-  const registry = ctx.get("execHosts") as { list?: () => readonly { handle?: unknown }[] } | undefined;
-  return (registry?.list?.() ?? []).some((entry) => /^wsl-/iu.test(String(entry.handle)));
+/** Whether any WSL execution host is registered, by record or by the `wsl-` convention. */
+export function hasWslHost(ctx: Context): boolean {
+  return wslHostHandles(ctx).length > 0;
 }
 
 async function waitForWslHosts(ctx: Context, timeoutMs = 15_000): Promise<boolean> {

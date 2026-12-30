@@ -17,6 +17,8 @@ import { it } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import * as skillFilesystem from "@deepseek-ai/dsh-skill-filesystem";
 import { apply, createWslHostSkillsProvider } from "../lib/wsl-host-skills.js";
+import { registerWslHost } from "../lib/environment-watch.js";
+import { hostSkillRootMappingProblems } from "../lib/wsl-host-skills.js";
 
 const HOST = "wsl-ubuntu";
 const SKILL = (/** @type {string} */ name) => `---\nname: ${name}\ndescription: "Skill ${name}."\n---\n\nBody of ${name}.\n`;
@@ -34,7 +36,7 @@ const SKILL = (/** @type {string} */ name) => `---\nname: ${name}\ndescription: 
 
 /**
  * The context slice the provider reads; cast through unknown at the call.
- * @param {() => void} [warn]
+ * @param {(message: string) => void} [warn]
  * @returns {Parameters<typeof createWslHostSkillsProvider>[0]}
  */
 function fakeContext(warn = () => {}) {
@@ -289,4 +291,59 @@ it("registers on ctx.skills when the service exists and unregisters when the row
   assert.equal(provider.name, "wsl-host-user-skills");
   await ctx.fiber.dispose();
   assert.equal(unregistered, true, "disposing the row unregisters the provider");
+});
+
+it("hostSkillRootMappingProblems names existing roots without a distro view and ignores absent or mapped ones", () => {
+  const home = "/home/u";
+  const env = { DSH_AGENTS_HOME: "/opt/agents" };
+  const agentsRoot = join("/opt/agents", "skills");
+  assert.deepEqual(
+    hostSkillRootMappingProblems(env, home, {}, (p) => p === agentsRoot),
+    [`${agentsRoot} (no-wsl-mount-mapping)`],
+  );
+  assert.deepEqual(hostSkillRootMappingProblems(env, home, {}, () => false), [], "an absent root is no skills, not a failure");
+  assert.deepEqual(
+    hostSkillRootMappingProblems({ DSH_HOME: "C:\\Users\\u\\.dsh", DSH_AGENTS_HOME: "C:\\Users\\u\\.agents" }, home, {}, () => true),
+    [],
+    "drive-letter roots map to /mnt/<drive>",
+  );
+});
+
+it("the provider warns once per unmapped existing root and never per lookup", async () => {
+  /** @type {string[]} */
+  const warns = [];
+  const provider = createWslHostSkillsProvider(
+    fakeContext((/** @type {string} */ message) => warns.push(message)),
+    { signal: new AbortController().signal, invalidate: () => {} },
+    skillFilesystem,
+    { dshHome: "/no-mapping/.dsh", agentsHome: "/no-mapping/.agents", exists: () => true, toLinuxPath: () => undefined },
+  );
+  assert.equal(warns.length, 2, "one warning per root");
+  assert.match(warns[0] ?? "", /no-wsl-mount-mapping/u);
+  assert.match(warns[0] ?? "", /DSH_AGENTS_HOME/u, "the remedy is in the line");
+  await provider.list({ cwd: "/home/andy/proj", host: HOST, hostIsOnlyMachine: true });
+  await provider.list({ cwd: "/home/andy/proj", host: HOST, hostIsOnlyMachine: true });
+  assert.equal(warns.length, 2, "lookups do not repeat the warning");
+});
+
+it("the default predicate recognises a registered custom handle", async () => {
+  const f = fixture();
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  const provider = createWslHostSkillsProvider(
+    /** @type {Parameters<typeof createWslHostSkillsProvider>[0]} */ (/** @type {unknown} */ ({
+      get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : undefined,
+      logger: { warn() {} },
+    })),
+    { signal: new AbortController().signal, invalidate: () => {} },
+    skillFilesystem,
+    { dshHome: f.dshHome, agentsHome: f.agentsHome, toLinuxPath: f.toLinuxPath, exists: () => false },
+  );
+  try {
+    const candidates = candidatesOf(await provider.list({ cwd: "/home/andy/proj", host: "my-distro", hostIsOnlyMachine: true }));
+    assert.equal(candidates.length, 2);
+    for (const candidate of candidates) assert.equal(candidate.resourceBase?.host, "my-distro");
+  } finally {
+    rmSync(f.home, { recursive: true, force: true });
+  }
 });

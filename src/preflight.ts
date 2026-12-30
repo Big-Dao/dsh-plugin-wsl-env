@@ -37,18 +37,20 @@
 
 import z from "@deepseek-ai/schemastery";
 import type { Context } from "@deepseek-ai/cordis";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isWslUnc } from "./paths.js";
 import { defaultDistro, listRunningDistros, runCapture } from "./wsl.js";
 import { distroOfUnc, isDefaultDistro, pinnedDistro } from "./distro-route.js";
-import { distroFromWslHandle } from "./remote-terminal.js";
 import { workspaceWslDistro } from "./shell-env.js";
 import { bwrapFailure, bwrapUsable, missingBwrapRemedy } from "./sandbox-core.js";
 import { sessionScopeProblem, sessionScopeProbeScript, sessionScopeSweepScript } from "./session-scope.js";
 import { installMessagesLocale } from "./messages.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { resolveExecHostDistro } from "./provider-common.js";
 import { resolveDshHome } from "./state-io.js";
+import { hostSkillRootMappingProblems } from "./wsl-host-skills.js";
 
 export const name = "wsl-preflight";
 
@@ -262,6 +264,30 @@ export const skillRootProblems = async (fs: SkillReadFs, cwd: string): Promise<s
 };
 
 /**
+ * The advisory for host user-skill roots the distro cannot see, or undefined
+ * when there is nothing to report. A distro-native (Layer B placeholder)
+ * session reads host user roots through `wsl-host-skills`, which needs a
+ * `/mnt/<drive>` view; a Host session (UNC or drive cwd) reads them through
+ * the host fs and needs no mapping.
+ * @param distroNative - whether the session runs inside a distro.
+* @param env - the environment `DSH_HOME` / `DSH_AGENTS_HOME` come from.
+* @param home - the host user home.
+* @param exists - existence probe for the roots.
+* @returns the advisory, remedy included, or undefined.
+*/
+export function hostSkillRootMappingAdvisory(
+  distroNative: boolean,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home: string = homedir(),
+  exists: (path: string) => boolean = existsSync,
+): string | undefined {
+  if (!distroNative) return undefined;
+  const unmapped = hostSkillRootMappingProblems(env, home, {}, exists);
+  if (unmapped.length === 0) return undefined;
+  return `wsl-preflight: host user skill roots have no /mnt/<drive> mapping — ${unmapped.join("; ")}. The wsl-host-skills provider skips them in this session; put DSH_HOME / DSH_AGENTS_HOME on a Windows drive, or rely on the default %USERPROFILE% roots.`;
+}
+
+/**
  * Mount the preflight service.
  *
  * @param ctx - the cordis context.
@@ -402,13 +428,8 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     const isLocalUnc = isWslUnc(cwd);
     if (!isLocalUnc && mapRemoteWorkspaceLocalPathSync(store, cwd) === undefined) return;
     const remoteDistro = isLocalUnc ? undefined : workspaceWslDistro(cwd, store, (host) => {
-      const registry = ctx.get("execHosts") as { handle?: (name: string) => string; get?: (handle: string) => { displayName?: string } | undefined } | undefined;
-      try {
-        const handle = registry?.handle?.(host) ?? host;
-        const display = registry?.get?.(handle)?.displayName?.trim();
-        if (display !== undefined && display.length > 0) return display;
-      } catch { /* use the default handle naming below */ }
-      return distroFromWslHandle(host);
+      // The shared resolver covers the registry, displayName and the `wsl-` suffix; "" means unknown.
+      return resolveExecHostDistro(ctx, host);
     });
     if (!isLocalUnc && remoteDistro === undefined) return;
     const pinned = pinnedDistro(config.distro);
@@ -436,6 +457,11 @@ export async function apply(ctx: PreflightContext, config: PreflightConfig = {})
     sweepStaleScopes(wslPath, distro);
     const { message, level } = await verdictOf(distro);
     announce(agent, message, level);
+    // Host user-skill roots the distro cannot see: `wsl-host-skills` skips a
+    // root with no `/mnt/<drive>` view, and the session would otherwise only
+    // see a catalog missing those skills. Pure computation, before the fs gate.
+    const mappingAdvisory = hostSkillRootMappingAdvisory(!isLocalUnc && remoteDistro !== undefined);
+    if (mappingAdvisory !== undefined) announce(agent, blocked(mappingAdvisory), "warn", "wsl-preflight-skill-roots-mapping");
     // Skill-root readability rides on the same session-open moment: upstream
     // `skill-filesystem` only warns into the app log when a root fails, and
     // the session sees nothing but a catalog missing every user and project

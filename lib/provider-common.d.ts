@@ -53,8 +53,9 @@ export interface NormalizePolicyWritableRootsOptions {
     mapPlaceholder?: ((root: string) => PolicyPlaceholderMapping | undefined) | undefined;
 }
 /**
- * Resolve one execution-host handle to the distro that runs it. The registry's
- * display name wins when it names a distro directly; otherwise the default
+ * Resolve one execution-host handle to the distro that runs it. The WSL host
+ * registry names the distro exactly; without a record the registry's display
+ * name stands in when it names a distro directly, and otherwise the default
  * `wsl-<distro>` handle convention applies.
  *
  * @param ctx - the composition context carrying the optional `execHosts` registry.

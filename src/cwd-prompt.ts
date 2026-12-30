@@ -54,6 +54,7 @@ import { isPosixAbsolute, isWslUnc, uncToPosix } from "./paths.js";
 import { isWslPtcRuntimeActive } from "./ptc-wsl-bridge.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { isWslHost } from "./wsl-hosts.js";
 
 export const name = "wsl-cwd-prompt";
 
@@ -486,7 +487,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
         hostId = undefined;
       }
       const isLayerB = currentRemoteCwd() !== undefined
-        || (hostId !== undefined ? hostId.startsWith("wsl-") : effectivePreset(agent) === "wsl-exec-host");
+        || (hostId !== undefined ? isWslHost(ctx, hostId) : effectivePreset(agent) === "wsl-exec-host");
       if (!isLayerB) return undefined;
       const envPolicy = readService("wslEnvironmentPolicy");
       if (envPolicy !== undefined && envPolicy !== null && typeof envPolicy === "object") {
@@ -503,7 +504,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
           ...(allowDevices === undefined ? {} : { allowDevices }),
         };
       }
-      if (hostId !== undefined && hostId.startsWith("wsl-")) {
+      if (hostId !== undefined && isWslHost(ctx, hostId)) {
         const execHosts = readService("execHosts");
         if (execHosts !== undefined && execHosts !== null && typeof execHosts === "object" && isConfinedWslHandle(execHosts, hostId)) {
           return { confined: true };
@@ -569,7 +570,7 @@ export function apply(ctx: CwdPromptContext, config: CwdPromptConfig = {}): void
               if (typeof host?.id === "string" && host.id.length > 0) hostId = host.id;
             } catch { /* fall back to the recorded preset */ }
             const preset = agent.session?.header?.agentPreset;
-            if (hostId === undefined ? preset !== "wsl-exec-host" : !hostId.startsWith("wsl-")) return "";
+            if (hostId === undefined ? preset !== "wsl-exec-host" : !isWslHost(ctx, hostId)) return "";
             const note = isWslPtcRuntimeActive(ctx) || isWslPtcRuntimeActive(agentCtx)
               ? EXEC_HOST_TOOLS_NOTE_WITH_PTC
               : EXEC_HOST_TOOLS_NOTE_NO_PTC;

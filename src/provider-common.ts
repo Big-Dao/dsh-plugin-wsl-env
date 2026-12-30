@@ -10,6 +10,7 @@ import { DenyReadError, DenyReadsProbeError, EMPTY_DENY_MASKS, denyReadsConflict
 import { WritableRootError, ensureWritableRoots, resolveWritableRoots } from "./writable-roots.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore, type RemoteWorkspaceFileLocation } from "./remote-workspace-files.js";
+import { wslHostDistro } from "./wsl-hosts.js";
 
 const AUTO_SCOPE_RECHECK_MS = 60_000;
 
@@ -107,8 +108,9 @@ export interface NormalizePolicyWritableRootsOptions {
 }
 
 /**
- * Resolve one execution-host handle to the distro that runs it. The registry's
- * display name wins when it names a distro directly; otherwise the default
+ * Resolve one execution-host handle to the distro that runs it. The WSL host
+ * registry names the distro exactly; without a record the registry's display
+ * name stands in when it names a distro directly, and otherwise the default
  * `wsl-<distro>` handle convention applies.
  *
  * @param ctx - the composition context carrying the optional `execHosts` registry.
@@ -116,6 +118,13 @@ export interface NormalizePolicyWritableRootsOptions {
  * @returns the distro name, or an empty string when the handle names no WSL distro.
  */
 export function resolveExecHostDistro(ctx: unknown, hostId: string): string {
+  // The plugin's own registry names the distro exactly: a custom `handle:` has
+  // no `wsl-<distro>` spelling to slice, and a custom `displayName` is a label,
+  // not a distro. Only an unregistered handle falls back to the displayName
+  // heuristic and then the handle convention.
+  // `ctx` is `unknown` here; the structural `{ get }` is all the query reads.
+  const recorded = wslHostDistro(ctx as { get?: (name: string) => unknown } | undefined, hostId);
+  if (recorded !== undefined) return recorded;
   try {
     const registry = (ctx as { get?: (name: string) => unknown } | undefined)?.get?.("execHosts") as {
       get?: (handle: string) => { displayName?: unknown } | undefined;

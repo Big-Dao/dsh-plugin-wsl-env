@@ -4,10 +4,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, WorkspaceMigrationBundleError, WorkspaceMigrationBusyError, WorkspaceMigrationService } from "../lib/workspace-migration.js";
+import { hasWslHost } from "../lib/workspace-migration.js";
+import { registerWslHost } from "../lib/environment-watch.js";
 import {
   readMigrationJournal, readMigrationRequests, workspaceMigrationPaths,
   writeMigrationJournal, writeMigrationRequests,
 } from "../lib/workspace-migration-state.js";
+
+test("hasWslHost sees a registered custom handle", () => {
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  const ctx = { get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : undefined };
+  assert.equal(hasWslHost(/** @type {any} */ (ctx)), false, "no wsl- spelling, no record");
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  assert.equal(hasWslHost(/** @type {any} */ (ctx)), true);
+});
 
 const UNC = "\\\\wsl.localhost\\Ubuntu\\home\\u\\project";
 

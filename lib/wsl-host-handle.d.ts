@@ -1,6 +1,8 @@
 /**
- * Resolve a requested WSL execution-host handle (`wsl-<distro>`) against the
- * handles the Host has registered. WSL distribution names are
+ * Resolve a request's WSL handle against the registered handles
+ * case-insensitively — a registered name of any shape resolves; an
+ * unregistered one must carry the `wsl-` prefix — and return the canonical
+ * registered handle. WSL distribution names are
  * case-insensitive, so a UNC path written with a different case
  * (`\\wsl.localhost\ubuntu\...`) must find the canonical registered handle
  * (`wsl-Ubuntu`) instead of being rejected or skipped.

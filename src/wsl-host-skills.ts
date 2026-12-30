@@ -25,11 +25,12 @@
  */
 
 import type { Context } from "@deepseek-ai/cordis";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
-import { environmentSnapshot } from "./environment-watch.js";
 import { windowsToLinuxMount } from "./paths.js";
 import { resolveDshHome } from "./state-io.js";
+import { isWslHost as defaultIsWslHost } from "./wsl-hosts.js";
 
 /** Loader row identity. */
 export const name = "wsl-host-skills";
@@ -135,22 +136,8 @@ export interface HostUserSkillsOptions {
   readonly toLinuxPath?: (windowsPath: string) => string | undefined;
   /** Whether a host handle names a WSL execution host; defaults to the plugin handle convention. */
   readonly isWslHost?: (ctx: Context, host: string) => boolean;
-}
-
-
-/**
- * Whether `host` is one of this plugin's WSL execution hosts.
- * @param ctx - plugin context that may expose the execution-host registry.
- * @param host - the handle the skill lookup names.
- * @returns true for the default `wsl-<distro>` handles and marked confined WSL handles.
- */
-function defaultIsWslHost(ctx: Context, host: string): boolean {
-  if (/^wsl-/iu.test(host)) return true;
-  try {
-    return environmentSnapshot(ctx as { get?: (name: string) => unknown }).confinedHandles?.includes(host) === true;
-  } catch {
-    return false;
-  }
+  /** Existence probe for the unmapped-root warning; defaults to `existsSync`. */
+  readonly exists?: (path: string) => boolean;
 }
 
 /**
@@ -223,6 +210,58 @@ function relabelDefinition(
   };
 }
 
+/** Optional explicit roots; production leaves this empty and reads the environment. */
+export interface HostUserSkillRootOverrides {
+  readonly dshHome?: string | undefined;
+  readonly agentsHome?: string | undefined;
+}
+
+/**
+ * The Windows host user skill roots upstream would read: `$DSH_HOME/skills` and
+ * `$DSH_AGENTS_HOME/skills`, each falling back to `<home>/.dsh` / `<home>/.agents`.
+ * @param env - the environment the variables come from.
+ * @param home - the host user home.
+ * @param overrides - explicit roots for tests.
+ * @returns the two skill directories.
+ */
+export function hostUserSkillRoots(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string,
+  overrides: HostUserSkillRootOverrides = {},
+): { readonly dsh: string; readonly agents: string } {
+  const configuredAgents = env.DSH_AGENTS_HOME?.trim() ?? "";
+  return {
+    dsh: join(overrides.dshHome ?? resolveDshHome(env, home), "skills"),
+    agents: join(overrides.agentsHome ?? (configuredAgents.length > 0 ? configuredAgents : join(home, ".agents")), "skills"),
+  };
+}
+
+/**
+ * Host user skill roots that exist but have no `/mnt/<drive>` view in the
+ * distro, so `wsl-host-skills` skips them wholesale. An absent root is "no
+ * skills", not a failure, and is not reported.
+ * @param env - the environment the variables come from.
+ * @param home - the host user home.
+ * @param overrides - explicit roots for tests.
+ * @param exists - existence probe; defaults to `existsSync`.
+ * @returns `root (no-wsl-mount-mapping)` for every unmapped existing root.
+ */
+export function hostSkillRootMappingProblems(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string = homedir(),
+  overrides: HostUserSkillRootOverrides = {},
+  exists: (path: string) => boolean = existsSync,
+): string[] {
+  const roots = hostUserSkillRoots(env, home, overrides);
+  const problems: string[] = [];
+  for (const root of [roots.dsh, roots.agents]) {
+    if (windowsToLinuxMount(root) !== undefined) continue;
+    if (!exists(root)) continue;
+    problems.push(`${root} (no-wsl-mount-mapping)`);
+  }
+  return problems;
+}
+
 /**
  * Create the Windows-host user-skills provider for WSL-only-machine lookups.
  * @param ctx - plugin context, read only for WSL handle detection and warning logs.
@@ -239,11 +278,9 @@ export function createWslHostSkillsProvider(
 ): SkillProvider {
   const home = options.home ?? homedir();
   const env = options.env ?? process.env;
-  const dshHome = options.dshHome ?? resolveDshHome(env, home);
-  const configuredAgents = env.DSH_AGENTS_HOME?.trim() ?? "";
-  const agentsHome = options.agentsHome ?? (configuredAgents.length > 0 ? configuredAgents : join(home, ".agents"));
-  const dshSkills = join(dshHome, "skills");
-  const agentsSkills = join(agentsHome, "skills");
+  const roots = hostUserSkillRoots(env, home, { dshHome: options.dshHome, agentsHome: options.agentsHome });
+  const dshSkills = roots.dsh;
+  const agentsSkills = roots.agents;
   const toLinuxPath = options.toLinuxPath ?? windowsLinuxPath;
   const isWslHost = options.isWslHost ?? defaultIsWslHost;
 
@@ -265,7 +302,9 @@ export function createWslHostSkillsProvider(
     customSkillDirs: [dshSkills, agentsSkills],
     watch: false,
   });
-  const roots = { dsh: dshSkills, agents: agentsSkills };
+  for (const problem of hostSkillRootMappingProblems(env, home, { dshHome: options.dshHome, agentsHome: options.agentsHome }, options.exists)) {
+    logger.warn(`wsl-host-skills: skipping host user skill root ${problem}; the distro cannot see it, so put DSH_HOME / DSH_AGENTS_HOME on a Windows drive or use the default %USERPROFILE% roots`);
+  }
 
   const localOptions = (optionsIn: SkillLookupOptions): SkillLookupOptions => ({
     ...(optionsIn.signal === undefined ? {} : { signal: optionsIn.signal }),

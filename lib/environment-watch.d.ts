@@ -50,6 +50,31 @@ export interface EnvironmentMergeReport {
 }
 /** Global symbol under which the refcounted confined-handle Map lives on `execHosts`. */
 export declare const CONFINED_HANDLES_SYMBOL: unique symbol;
+/** Global symbol under which the handle→distro registry of every WSL environment lives on `execHosts`. */
+export declare const WSL_HOSTS_SYMBOL: unique symbol;
+/** One WSL execution host as the registry records it: the distro it serves and how many rows registered it. */
+export interface WslHostRecord {
+    readonly distro: string;
+    readonly refs: number;
+}
+/**
+ * Read the WSL host registry on `execHosts` without creating it.
+ * @param execHosts - the unwrapped or cordis-wrapped `execHosts` service object.
+ * @returns the registry, or undefined when no WSL environment registered a handle.
+ */
+export declare function wslHostRegistry(execHosts: object): ReadonlyMap<string, WslHostRecord> | undefined;
+/**
+ * Record `handle` as a WSL execution host serving `distro`, confined or not,
+ * `wsl-<distro>` or a custom `handle:`. Refcounted like
+ * {@link addConfinedHandle}: the record leaves when the last registration of
+ * the handle releases; two rows registering one handle keep the distro of the
+ * later registration. The shared queries in `wsl-hosts.ts` read this record.
+ * @param execHosts - the `execHosts` service `register` was called on.
+ * @param handle - the handle string passed to `execHosts.register`.
+ * @param distro - the distro it serves.
+ * @returns a disposer, or undefined when the object cannot carry the registry.
+ */
+export declare function registerWslHost(execHosts: object, handle: string, distro: string): (() => void) | undefined;
 /**
  * Mark one `ctx.execHosts` handle as served by a confined WSL transport with
  * reference counting, so overlapping registrations (an outgoing HMR row and

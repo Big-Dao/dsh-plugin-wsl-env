@@ -50,6 +50,81 @@ export interface EnvironmentMergeReport {
 /** Global symbol under which the refcounted confined-handle Map lives on `execHosts`. */
 export const CONFINED_HANDLES_SYMBOL = Symbol.for("dsh-plugin-wsl-env.confinedHandles");
 
+/** Global symbol under which the handle→distro registry of every WSL environment lives on `execHosts`. */
+export const WSL_HOSTS_SYMBOL = Symbol.for("dsh-plugin-wsl-env.wslHosts");
+
+/** One WSL execution host as the registry records it: the distro it serves and how many rows registered it. */
+export interface WslHostRecord {
+  readonly distro: string;
+  readonly refs: number;
+}
+
+function wslHostMap(execHosts: object, create: boolean): Map<string, WslHostRecord> | undefined {
+  const target = unwrapCordisTarget(execHosts);
+  const carrier = target as Record<symbol, Map<string, WslHostRecord> | undefined>;
+  const existing = carrier[WSL_HOSTS_SYMBOL];
+  if (existing !== undefined) return existing;
+  if (!create) return undefined;
+  const hosts = new Map<string, WslHostRecord>();
+  try {
+    Object.defineProperty(target, WSL_HOSTS_SYMBOL, {
+      value: hosts,
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    return hosts;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read the WSL host registry on `execHosts` without creating it.
+ * @param execHosts - the unwrapped or cordis-wrapped `execHosts` service object.
+ * @returns the registry, or undefined when no WSL environment registered a handle.
+ */
+export function wslHostRegistry(execHosts: object): ReadonlyMap<string, WslHostRecord> | undefined {
+  return wslHostMap(execHosts, false);
+}
+
+/**
+ * Record `handle` as a WSL execution host serving `distro`, confined or not,
+ * `wsl-<distro>` or a custom `handle:`. Refcounted like
+ * {@link addConfinedHandle}: the record leaves when the last registration of
+ * the handle releases; two rows registering one handle keep the distro of the
+ * later registration. The shared queries in `wsl-hosts.ts` read this record.
+ * @param execHosts - the `execHosts` service `register` was called on.
+ * @param handle - the handle string passed to `execHosts.register`.
+ * @param distro - the distro it serves.
+ * @returns a disposer, or undefined when the object cannot carry the registry.
+ */
+export function registerWslHost(execHosts: object, handle: string, distro: string): (() => void) | undefined {
+  const hosts = wslHostMap(execHosts, true);
+  if (hosts === undefined) return undefined;
+  const previous = hosts.get(handle);
+  hosts.set(handle, { distro, refs: (previous?.refs ?? 0) + 1 });
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    const current = hosts.get(handle);
+    if (current === undefined) return;
+    if (current.refs <= 1) hosts.delete(handle);
+    else hosts.set(handle, { distro: current.distro, refs: current.refs - 1 });
+    if (hosts.size === 0) {
+      const target = unwrapCordisTarget(execHosts);
+      if ((target as Record<symbol, unknown>)[WSL_HOSTS_SYMBOL] === hosts) {
+        try {
+          delete (target as Record<symbol, unknown>)[WSL_HOSTS_SYMBOL];
+        } catch {
+          // An empty Map left on a non-configurable property is harmless.
+        }
+      }
+    }
+  };
+}
+
 /**
  * Read or initialize the refcounted confined-handle Map stored on the unwrapped
  * `execHosts` service.

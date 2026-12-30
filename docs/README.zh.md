@@ -75,18 +75,20 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 | 前置条件 | 说明 |
 |---|---|
 | Windows 10/11 + WSL 2 + 至少 1 个发行版 | `wsl.exe -l -v` 应显示 `VERSION 2`；未安装可执行 `wsl.exe --install` |
-| DSH `>= 0.4.1-alpha.1` | 插件预发布版 `0.48.0-alpha.1`（`@next`）面向 DSH `>= 0.4.1-alpha.1`（2026-12-29 核对）；当前 `@deepseek-ai/dsh` 的 `next`/`latest` 仍为 `0.4.0-rc.2`，请使用 `@deepseek-ai/dsh@alpha` 获取 `0.4.1-alpha.1`。仍在 DSH `0.4.0-rc.1–rc.2` 的用户请安装 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（见下表） |
+| DSH `>= 0.4.1-alpha.1` | 插件预发布版 `0.48.0-alpha.2`（`@next`）面向 DSH `>= 0.4.1-alpha.1`（2026-12-29 核对）；当前 `@deepseek-ai/dsh` 的 `next`/`latest` 仍为 `0.4.0-rc.2`，请使用 `@deepseek-ai/dsh@alpha` 获取 `0.4.1-alpha.1`。仍在 DSH `0.4.0-rc.1–rc.2` 的用户请安装 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（见下表） |
 | 可选：systemd + Linger（保留后台 dev server） | 默认 `sessionSandbox: auto` 在缺少 systemd/Linger 时自动回退为单命令 `bubblewrap` 隔离；若需后台服务跨命令存活，请在 `/etc/wsl.conf` 设置 `[boot] systemd=true`，执行 `wsl --shutdown` 后运行一次 `loginctl enable-linger "$USER"` |
 | 可选：`inotify-tools`（实时文件监听） | 非必须；未安装时自动回退轮询监听 |
 
-### DSH 版本 ↔ 插件版本对照（2026-12-29）
+### DSH 版本 ↔ 插件版本对照（2026-12-30）
 
 | DSH 版本 | 插件版本 / npm dist-tag | 安装说明 |
 |---|---|---|
-| `>= 0.4.1-alpha.1` | `0.48.0-alpha.1`（`@next`） | 安装 `dsh-plugin-wsl-env@next`；需配合 `@deepseek-ai/dsh@alpha` 或对应桌面端构建 |
+| `>= 0.4.1-alpha.1` | `0.48.0-alpha.2`（`@next`） | 安装 `dsh-plugin-wsl-env@next`；需配合 `@deepseek-ai/dsh@alpha` 或对应桌面端构建 |
 | `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0`（`@latest` / `@dsh-0.4.0`） | 安装 `dsh-plugin-wsl-env@0.47.0` 或 `@dsh-0.4.0`（Discover 市场也会自动选择最高兼容版本） |
 
-若已安装 `0.48.0-alpha.1` 需要降级到 `0.47.0`，请先卸载再显式指定版本号安装。
+若已安装 `0.48.0-alpha.2` 需要降级到 `0.47.0`，请先卸载再显式指定版本号安装。
+
+DSH `0.4.1` 仍处预发布期时，`0.48.0` 线只发布到 `@next`；`0.47.0` 继续留在 `@latest` / `@dsh-0.4.0` 服务 DSH `0.4.0-rc.1–rc.2`，待 DSH `0.4.1` 进入 rc/稳定版后再把正式 `0.48.0` 推上 `latest`。
 
 说明：
 - 插件绝不修改安装目录中的 `resources/app.asar`，并自动代理读取打包的内置 skill。
@@ -95,7 +97,7 @@ Windows 桌面端未内置 `dsh` 可执行程序，只需三步即可完成安�
 
 用着顺手？点个 Star 能让更多在 Windows 上被 PowerShell 折腾的人找到它；遇到问题就运行 `npx -y dsh-plugin-wsl-env --bundle doctor.json` 导出诊断包再开 issue——这条引导也会出现在 doctor 的 READY 行里，全程不收集任何遥测。
 
-**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`标准模式（WSL）`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`标准模式（WSL 兼容）`）继续承载既有 Layer A 会话，并作为操作员的紧急回退（`defaultMode: a`）；需要修复的会话模式在打开时自动修复（包括 pre-WSL `standard` 与不合法 A/B 模式）。一次性迁移只执行一次，跳过或失败的工作区需要手动重试，回滚后的工作区可在面板中再次迁移；普通 Windows 工作区不写入迁移日志。未启用官方 bundle 时面板会给出启用引导，回滚仍可用。详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
+**新建 WSL 工作区默认使用 Layer B。** 启用官方 Execution Host bundle 时，通过常规 **添加工作区** 流程添加 WSL 目录会创建 Layer B（`WSL 环境`）工作区；符合条件的旧 Layer A 工作区会在首次启动时一次性迁移。Layer A（`WSL 环境（旧版）`）继续承载既有 Layer A 会话，并作为操作员的紧急回退（`defaultMode: a`）；需要修复的会话模式在打开时自动修复（包括 pre-WSL `standard` 与不合法 A/B 模式）。一次性迁移只执行一次，跳过或失败的工作区需要手动重试，回滚后的工作区可在面板中再次迁移；普通 Windows 工作区不写入迁移日志。未启用官方 bundle 时面板会给出启用引导，回滚仍可用。详见 [Layer B 迁移](MIGRATION.zh.md#layer-b-迁移)。
 
 ## 使用
 

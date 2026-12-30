@@ -43,8 +43,8 @@
 
 ## Layer B 迁移
 
-Layer B（`标准模式（WSL）`，preset `wsl-exec-host`）是新建 WSL 工作区的默认模式；
-Layer A（`标准模式（WSL 兼容）`，preset `wsl`）继续服务已有会话，并作为操作员的
+Layer B（`WSL 环境`，preset `wsl-exec-host`）是新建 WSL 工作区的默认模式；
+Layer A（`WSL 环境（旧版）`，preset `wsl`）继续服务已有会话，并作为操作员的
 紧急回退。
 
 - **新建工作区**：客户端包装 `workspaces.create`。在 `defaultMode` 为 `b` 且官方

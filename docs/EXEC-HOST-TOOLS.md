@@ -127,7 +127,7 @@ and load-order dependencies.
   previews, ports, document tools and `present` all go through the plugin's
   providers.
 - **Layer B preset (default)**: the shipped `preset-wsl-exec-host` declares
-  `wsl-exec-host` and displays as "Standard mode (WSL)"; it is the default for
+  `wsl-exec-host` and displays as "WSL environment"; it is the default for
   new WSL workspaces and the target of the one-shot Layer A migration. It
   derives from the 0.4.1-alpha.1 `ptc` preset (Agent Mode: `tool-registry-ptc`
   mounted, `run_code` the only directly callable tool) with bound `tool-bash` enabled

@@ -227,10 +227,10 @@ values. Re-copy it after a plugin upgrade that changes the preset.
 Chinese `name`/`description` copy. The upstream preset registry does not translate
 user-authored metadata, so the plugin's own `wsl-preset-meta` row displays those
 **shipped Chinese labels** in English on a non-Chinese UI (for example
-`Standard mode (WSL)`); a Chinese UI keeps them as declared, and switching the
+`WSL environment`); a Chinese UI keeps them as declared, and switching the
 language refreshes the picker and session header without a restart. Operator-authored
 `name`/`description` values are never rewritten. To pin custom display copy, run
-`pnpm run preset --display-name 'Standard mode (WSL)' --description '…'` to generate
+`pnpm run preset --display-name 'WSL environment' --description '…'` to generate
 the full-row override block (all other keys still need to carry the preset's complete
 config as described above).
 

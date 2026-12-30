@@ -72,8 +72,8 @@ shows the composed value.
 
 ## Layer B migration
 
-Layer B (`Standard mode (WSL)`, preset `wsl-exec-host`) is the default for new
-WSL workspaces; Layer A (`Standard mode (WSL compatible)`, preset `wsl`) keeps
+Layer B (`WSL environment`, preset `wsl-exec-host`) is the default for new
+WSL workspaces; Layer A (`WSL environment (legacy)`, preset `wsl`) keeps
 serving existing sessions and is the operator's emergency fallback.
 
 - **New workspaces**: the client wraps `workspaces.create`. When `defaultMode`

@@ -100,7 +100,7 @@ preset 挂载的 `plugin_manager` 就没有声明 `host`。
   工作区 + `preset-wsl`，或 `defaultMode: a`）仍是完整 WSL 面：shell、文件、搜索、
   终端、git、picker、preview、端口、document 与 `present` 都由插件 provider 提供。
 - **Layer B preset（默认）**：随包 `preset-wsl-exec-host` 声明 `wsl-exec-host`，
-  界面显示为「标准模式（WSL）」，是新建 WSL 工作区的默认模式，也是一次性 Layer A
+  界面显示为「WSL 环境」，是新建 WSL 工作区的默认模式，也是一次性 Layer A
   迁移的目标。它基于 0.4.1-alpha.1 的 `ptc` preset（Agent Mode：挂载 `tool-registry-ptc`，
   `run_code` 是唯一直接可调用的工具），启用 bound `tool-bash`、禁用
   `tool-pwsh` 与 `tool-cua`，不含插件 `wsl-shell` / `wsl-fs` / doctor 行，仍需要官方 exec-host

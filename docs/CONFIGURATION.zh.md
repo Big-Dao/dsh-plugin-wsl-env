@@ -186,10 +186,10 @@ npx dsh-wsl-preset --distro Ubuntu --session-sandbox false
 
 `preset-wsl` 与 Layer B 的 `preset-wsl-exec-host` 在声明中带有中文 `name`/`description`。
 上游 preset registry 不会翻译用户声明的元数据，因此插件自带的 `wsl-preset-meta` 行会在
-非中文界面把这两组**随包中文文案**显示为英文（例如 `Standard mode (WSL)`）；
+非中文界面把这两组**随包中文文案**显示为英文（例如 `WSL environment`）；
 中文界面保持原样，切换语言后无需重启即可刷新选择器与会话标题。
 操作者自行写入的定制 `name`/`description` 不会被改写，如需固定自定义显示文案，
-可运行 `pnpm run preset --display-name 'Standard mode (WSL)' --description '…'`
+可运行 `pnpm run preset --display-name 'WSL environment' --description '…'`
 生成整行覆盖块（其余键仍按上文要求完整保留）。
 
 ### `wsl-shell`

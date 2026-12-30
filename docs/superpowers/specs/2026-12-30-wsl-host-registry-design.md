@@ -114,7 +114,7 @@ hostSkillRootMappingProblems(env, home?, exists = existsSync): string[]
 
 | 情形 | 行为 |
 |---|---|
-| `execHosts` 不存在 / `ctx.get` 抛错 / `unwrapCordisTarget` 抛错 | 视为注册表未挂载：`isWslHost` → 前缀，`distroForHandle` → 切前缀，`wslHostHandles` → `[]`。与今天完全一致 |
+| `execHosts` 不存在 / `ctx.get` 抛错 / `unwrapCordisTarget` 抛错 | 视为注册表未挂载：`isWslHost` → 前缀，`wslHostDistro` → undefined（前缀回退由调用方 `resolveExecHostDistro` 承担），`wslHostHandles` → `[]`。与今天完全一致 |
 | `defineProperty` 失败（服务对象不可扩展） | `registerWslHost` 返回空释放器；`environment-wsl` 记一条 warn，说明消费者退回前缀约定 |
 | 同一 handle 被两行重复注册 | 引用计数 +1，distro 以最后一次写入为准（上游 `register` 本身大概率先拒绝重复 handle） |
 | `ptc-runtime-wsl` 原 `isWslHostId` 无 try/catch | 共享版自带，严格更健壮 |
@@ -135,7 +135,7 @@ hostSkillRootMappingProblems(env, home?, exists = existsSync): string[]
 - `test/environment-wsl.test.mjs`：`handle: "my-distro"` + `danger-full-access` → 仍被登记。
 - 各消费点在现有测试文件追加「自定义 handle」用例：`remote-terminal`、`remote-workspace-entry-route`（含 **`displayName: "我的 Ubuntu"` 不再被当发行版名**）、`workspace-migration-*`、`run-code-guard`、`ptc-runtime-wsl`、`wsl-host-skills`（走默认谓词、不用注入缝）；`lsp-fs-wsl` 无专属文件 → 新建 `test/lsp-fs-wsl.test.mjs`。
 - `test/wsl-host-skills.test.mjs`：`hostSkillRootMappingProblems` 三态（存在且无映射 → 报；缺失 → 不报；有映射 → 不报）；provider 构造时 warn 恰好一次，多次 `list()` 不重复。
-- `test/preflight.test.mjs`：POSIX cwd + 无映射根 → 以 `wsl-preflight-skill-roots-mapping` 名字 announce；Windows cwd → 不发该通知。
+- `test/preflight.test.mjs`：distro-native 会话 + 无映射根 → 以 `wsl-preflight-skill-roots-mapping` 名字 announce；Host 会话 → 不发该通知。
 
 **门禁**：`pnpm test`、`pnpm run test:coverage`、`pnpm run test:red-before`，合并前手动 `workflow_dispatch` 一次 `ci.yml` 让 Windows leg 真跑（子项目 C 落地前的临时手段）。
 

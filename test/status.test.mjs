@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 
 import { apply, createStatusHandler, remoteWorkspaceHealth, STATUS_PATH } from "../lib/status.js";
+import { registerWslHost } from "../lib/environment-watch.js";
 import { reportWorkspaceChangesDiagnostic, resetWorkspaceChangesDiagnostics } from "../lib/environment-wsl-core.js";
 
 /** A scratch directory so no test touches the real status store. */
@@ -862,6 +863,13 @@ await check("remote workspace health reports hosts and optional bridge availabil
   assert.deepEqual(health.runtime, [{ distro: "ubuntu", phase: "ready", timestamp: 7 }]);
   assert.equal(health.workspaceChanges.length, 1); assert.equal(health.workspaceChanges[0]?.stage, "record-appended"); assert.equal(health.workspaceChanges[0]?.entries, 2);
   resetRuntimePreparation(); resetWorkspaceChangesDiagnostics();
+});
+
+await check("remote workspace health lists a registered custom handle among the WSL hosts", async () => {
+  const execHosts = { list: () => [{ handle: "wsl-ubuntu" }, { handle: "my-distro" }, { handle: "ssh-other" }] };
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  const health = remoteWorkspaceHealth({ get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : undefined });
+  assert.deepEqual(health.hosts, ["my-distro", "wsl-ubuntu"], "the custom handle is reported with the convention one; ssh-other is not");
 });
 
 await check("remote workspace health only accepts a complete execHostPolicy bridge", async () => {

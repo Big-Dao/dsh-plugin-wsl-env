@@ -655,6 +655,9 @@ test("a distro-native session is told which host skill roots have no /mnt mappin
   try {
     await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, remoteWorkspaceStore: store });
     await f.fire({ agent: { id: "a-map", session: { header: { cwd: placeholder } }, ctx: { inject: injectPrompt } } }, 250);
+    // Gate on the condition, not a timer: under a full-suite load the fake-wsl
+    // probes can outlast any fixed delay, so poll for the entry itself.
+    await waitFor(() => contexts.some((candidate) => candidate.name === "wsl-preflight-skill-roots-mapping"));
     const entry = contexts.find((candidate) => candidate.name === "wsl-preflight-skill-roots-mapping");
     assert.ok(entry, "the mapping notice landed in the session");
     assert.match(entry.text(), /no-wsl-mount-mapping/u);

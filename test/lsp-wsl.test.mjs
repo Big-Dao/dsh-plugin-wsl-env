@@ -1071,7 +1071,10 @@ test("a registered custom handle serves LSP roots; an unregistered one is refuse
     mkdirSync(repo, { recursive: true });
     mkdirSync(placeholder, { recursive: true });
     writeFileSync(join(repo, "a.ts"), "export const x = 1;\n");
-    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: repo, directory: "repo" }));
+    // The marker cwd must be a WSL-native POSIX directory (the validator rejects host temp paths on Windows);
+    // the fake exec host below mirrors that prefix onto the local `repo` directory.
+    const remote = "/home/u/project";
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: remote, directory: "repo" }));
     const fakeExecHosts = {
       handle: (/** @type {string} */ name) => name,
       define: (/** @type {(args: any, env: any) => Promise<any>} */ fn) => async (/** @type {unknown} */ _handle, /** @type {any} */ args, /** @type {any} */ options) => fn(args, {
@@ -1080,16 +1083,22 @@ test("a registered custom handle serves LSP roots; an unregistered one is refuse
         cwd: "/",
         signal: options?.signal ?? new AbortController().signal,
         files: {
-          async resolve(/** @type {string} */ p) { return { path: p }; },
-          processPath: (/** @type {{ path?: string } | string} */ t) => (typeof t === "string" ? t : String(t.path ?? "")),
-          async stat() { return undefined; },
-          async readBytes(/** @type {{ path?: string } | string} */ t) { return new Uint8Array(await nodeFs.readFile(typeof t === "string" ? t : String(t.path ?? ""))); },
+          /** Map the distro prefix onto the local mirror so file reads work on every platform. */
+          local: (/** @type {string} */ p) => (p.startsWith(remote) ? join(repo, p.slice(remote.length)) : p),
+          async resolve(/** @type {string} */ p) { return { path: local(p) }; },
+          processPath: (/** @type {{ path?: string } | string} */ t) => local(typeof t === "string" ? t : String(t.path ?? "")),
+          async stat(/** @type {{ path?: string } | string} */ t) {
+            const info = await nodeFs.stat(local(typeof t === "string" ? t : String(t.path ?? "")));
+            return { type: info.isFile() ? "file" : info.isDirectory() ? "directory" : "other", size: info.size };
+          },
+          async readBytes(/** @type {{ path?: string } | string} */ t) { return new Uint8Array(await nodeFs.readFile(local(typeof t === "string" ? t : String(t.path ?? "")))); },
         },
       }),
     };
+    const local = (/** @type {string} */ p) => (p.startsWith(remote) ? join(repo, p.slice(remote.length)) : p);
     const ctx = { get: (/** @type {string} */ name) => name === "execHosts" ? fakeExecHosts : undefined };
     const refused = new WslLspFileSystem(/** @type {any} */ (ctx), { remoteWorkspaceStore: store });
-    await assert.rejects(() => refused.resolve(placeholder), (error) => error instanceof FsError, "no registry, no wsl- prefix: refused");
+    await assert.rejects(() => refused.resolve(placeholder), (error) => error instanceof FsError && /not a WSL host/u.test(error.message), "no registry, no wsl- prefix: refused");
     const release = registerWslHost(fakeExecHosts, "my-distro", "ubuntu");
     assert.ok(release, "registerWslHost hands back a disposer for an extensible registry");
     try {

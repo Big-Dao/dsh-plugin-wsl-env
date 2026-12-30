@@ -125,11 +125,9 @@ test("the resolve route names a custom handle's distro from the registry", async
   const root = mkdtempSync(join(tmpdir(), "entry-distro-"));
   try {
     const store = join(root, "store");
-    const repo = join(root, "repo");
-    mkdirSync(repo, { recursive: true });
     const placeholder = join(store, "0123456789abcdef", "repo");
     mkdirSync(join(placeholder, "feat"), { recursive: true });
-    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: repo, directory: "repo" }));
+    writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: "/home/u/project", directory: "repo" }));
     const execHosts = { list: () => [{ handle: "my-distro" }] };
     registerWslHost(execHosts, "my-distro", "ubuntu");
     /** @type {Map<string, (req: Request) => Promise<Response>>} */
@@ -154,6 +152,7 @@ test("the resolve route names a custom handle's distro from the registry", async
     const payload = /** @type {any} */ (await response.json());
     assert.equal(payload.host, "my-distro");
     assert.equal(payload.distro, "ubuntu");
+    assert.equal(payload.remoteCwd, "/home/u/project/feat");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

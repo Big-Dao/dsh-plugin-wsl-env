@@ -23,9 +23,15 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Added
+
+- **Unmapped host skill roots are named in the session.** When `DSH_HOME` or `DSH_AGENTS_HOME` points off the Windows drives, `wsl-host-skills` used to skip the root silently; a distro-native session now gets a `wsl-preflight` notice (`no-wsl-mount-mapping`, remedy included) and the provider logs the skip once.
+
 ### Fixed
 
 - **Layer B sessions now discover Windows-host user skills (`~/.dsh/skills`, `~/.agents/skills`).** A WSL-only-machine skill lookup previously read user roots from the distro home, which a desktop install does not populate, so every user skill silently vanished from the catalog. New global row `wsl-host-skills` (`src/wsl-host-skills.ts`) registers an additional `ctx.skills` provider only for WSL-only-machine lookups: it delegates discovery and parsing to the real upstream `FileSystemSkillProvider` over the Windows host user directories, then relabels each candidate with the WSL execution-host handle and `/mnt/<drive>/…` path. Standard, switchable and non-WSL lookups are untouched. Added `test/wsl-host-skills.test.mjs`.
+- **A custom `environment-wsl` `handle:` works everywhere.** The row now records every WSL handle with its distro in a registry the plugin's rows read through shared queries (`src/wsl-hosts.ts`), so LSP, run_code, the ptc runtime, workspace migration, the remote-workspace entry route and Layer B user skills recognise a custom handle without the `wsl-` prefix; the `wsl-<distro>` convention and the confined mark stay as the fallbacks when the registry is not mounted.
+- **A custom `displayName` no longer passes for a distro name.** `resolveExecHostDistro` reads the registry first; the display-name heuristic and the `wsl-<distro>` convention apply only to unregistered handles.
 
 ## [0.48.0-alpha.2] - 2026-12-30
 

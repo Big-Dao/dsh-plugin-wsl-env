@@ -108,7 +108,7 @@ hostSkillRootMappingProblems(env, home?, exists = existsSync): string[]
 ### 6.2 两处消费
 
 1. **Provider**：`createWslHostSkillsProvider` 构造时调用一次，对每个问题根 `logger.warn`（沿用现有 logger 隔离），不是每次查找重复。
-2. **Preflight**（[preflight.ts](../../../src/preflight.ts)）：在 `skillRootProblems` 之后追加检查，门控条件 **`isPosixAbsolute(cwd)`**——Layer B 的 cwd 经 cwd-rewrite 后是 `/home/…` POSIX 路径，Layer A 是 Windows/UNC 路径；`run-code-guard` 已用同一判据识别 WSL 宿主，有先例。命中时 `announce(..., "warn", "wsl-preflight-skill-roots-mapping")`，文案说明该根在发行版无映射、本会话被跳过、请把 `DSH_HOME` / `DSH_AGENTS_HOME` 放到 Windows 盘符或使用默认 `%USERPROFILE%` 根。独立的 noticeName 避免与现有 skill-roots 通知互相覆盖。
+2. **Preflight**（[preflight.ts](../../../src/preflight.ts)）：在 `skillRootProblems` 之后追加检查，门控条件是一个 `distroNative` 布尔值，接线为 **`!isLocalUnc && remoteDistro !== undefined`**——Layer B 会话头部里的 cwd 是一个 Windows 占位路径，须经 remote-workspace store 映射才能通过；裸 POSIX cwd 永远过不了这道 store 门。命中时 `announce(..., "warn", "wsl-preflight-skill-roots-mapping")`，文案说明该根在发行版无映射、本会话被跳过、请把 `DSH_HOME` / `DSH_AGENTS_HOME` 放到 Windows 盘符或使用默认 `%USERPROFILE%` 根。独立的 noticeName 避免与现有 skill-roots 通知互相覆盖。
 
 ## 7. 错误处理
 

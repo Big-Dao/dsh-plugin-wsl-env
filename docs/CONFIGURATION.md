@@ -158,7 +158,7 @@ Layer B `environment-wsl-config` (auto-discovers installed WSL distros) and `env
 |---|---|---|
 | `wslPath` | `wsl.exe` | Path to the `wsl.exe` executable. |
 | `distro` | `''` | `environment-wsl` only: required target WSL distro name. |
-| `handle` | `''` | `environment-wsl` only: custom `execHosts` handle (empty defaults to `wsl-<distro>`). |
+| `handle` | `''` | `environment-wsl` only: custom `execHosts` handle (empty defaults to `wsl-<distro>`). Fully supported: every plugin row resolves the handle's distro through the host registry. |
 | `displayName` | `''` | `environment-wsl` only: custom UI display label (empty defaults to distro name). |
 | `cwd` | `''` | `environment-wsl` only: default WSL-native working directory inside the distro (empty defaults to distro `$HOME`). |
 | `workspaceRoot` | `''` | `environment-wsl` only: explicit outer `bwrap` writable root (empty defaults to `cwd` or distro `$HOME`). |

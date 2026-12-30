@@ -30,6 +30,7 @@ import {
   auditFsWriteOptionsContract,
   auditAgentPresetSelectContract,
   auditOfficeKitRenderContract,
+  auditOfficePreviewOpenContract,
   auditRemoteWorkspaceContract,
   auditWorkspaceFilesContract,
   auditSessionCreateSeam,
@@ -373,6 +374,15 @@ export async function* streamWholeText(): AsyncIterable<string> {
   writeFileSync(
     join(upstream, "packages", "document", "office-kit", "src", "index.ts"),
     "export class OfficeKit {\n  @Remote\n  async render(scope: WorkspaceFileScope, location: WorkspaceLocation, priority: OfficeKitPriority, signal: AbortSignal): Promise<RenderedDocumentBytes> { throw new Error('x') }\n}\n",
+  );
+  mkdirSync(join(upstream, "packages", "experimental", "client-ui-office-frame-forwarding", "src"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "experimental", "client-ui-office-frame-forwarding", "src", "index.ts"),
+    "export default class OfficePreview {\n  @Remote({ mode: 'stream' })\n  open(workspaceFileScope: WorkspaceFileScope, request: OfficeOpenRequest, signal: AbortSignal): AsyncIterable<OfficeOpenProgress> { throw new Error('x') }\n}\n",
+  );
+  writeFileSync(
+    join(upstream, "packages", "experimental", "client-ui-office-frame-forwarding", "src", "types.ts"),
+    "export interface OfficeOpenRequest {\n  readonly address: string\n  readonly hostId?: string\n  readonly path: string\n}\n",
   );
 
   customize?.({ upstream, plugin });
@@ -879,12 +889,13 @@ test("auditWorkspaceFilesContract accepts the 0.4.0-alpha.2 shape and reports dr
   }
 });
 
-test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, and auditOfficeKitRenderContract detect drift", () => {
+test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, auditOfficeKitRenderContract, and auditOfficePreviewOpenContract detect drift", () => {
   const valid = createFixture();
   try {
     assert.deepEqual(auditFsWriteOptionsContract(valid.upstream), { errors: [], methods: ["writeText", "writeBytes"] });
     assert.deepEqual(auditAgentPresetSelectContract(valid.upstream), { errors: [], hasSelect: true });
     assert.deepEqual(auditOfficeKitRenderContract(valid.upstream), { errors: [], hasRender: true });
+    assert.deepEqual(auditOfficePreviewOpenContract(valid.upstream), { errors: [], hasOpen: true });
   } finally {
     rmSync(valid.root, { recursive: true, force: true });
   }
@@ -901,6 +912,14 @@ test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, and auditOffi
       join(upstream, "packages", "document", "office-kit", "src", "index.ts"),
       "export class OfficeKit { @Remote async render(scope: WorkspaceFileScope, path: string): Promise<void> {} }\n",
     );
+    writeFileSync(
+      join(upstream, "packages", "experimental", "client-ui-office-frame-forwarding", "src", "index.ts"),
+      "export default class OfficePreview { @Remote open(scope: WorkspaceFileScope, path: string): void {} }\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "experimental", "client-ui-office-frame-forwarding", "src", "types.ts"),
+      "export interface OfficeOpenRequest { readonly address: string }\n",
+    );
   });
   try {
     const fsRes = auditFsWriteOptionsContract(drifted.upstream);
@@ -916,6 +935,11 @@ test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, and auditOffi
     const officeRes = auditOfficeKitRenderContract(drifted.upstream);
     assert.equal(officeRes.hasRender, false);
     assert.ok(officeRes.errors.some((e) => e.includes("WorkspaceLocation")));
+
+    const previewRes = auditOfficePreviewOpenContract(drifted.upstream);
+    assert.equal(previewRes.hasOpen, false);
+    assert.ok(previewRes.errors.some((e) => e.includes("OfficeOpenRequest")));
+    assert.ok(previewRes.errors.some((e) => e.includes("readonly hostId?: string")));
   } finally {
     rmSync(drifted.root, { recursive: true, force: true });
   }

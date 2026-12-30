@@ -1786,7 +1786,40 @@ export function auditOfficeKitRenderContract(upstreamDir) {
 }
 
 /**
- * Run all eighteen upstream contract checks against `upstreamDir`.
+ * Audit 19 — `OfficePreview.open` taking `request: OfficeOpenRequest` (0.4.1-alpha.1+).
+ *
+ * `client/remote-workspace-display.js` optionally wraps `remote:officePreview.open`
+ * so placeholder display paths map back to Host coordinates while preserving
+ * `hostId`, view identity fields, and streamed progress frames.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasOpen: boolean }} the verdict.
+ */
+export function auditOfficePreviewOpenContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const indexRel = "packages/experimental/client-ui-office-frame-forwarding/src/index.ts";
+  const typesRel = "packages/experimental/client-ui-office-frame-forwarding/src/types.ts";
+  const indexText = readUpstream(upstreamDir, errors, "auditOfficePreviewOpenContract", indexRel);
+  const typesText = readUpstream(upstreamDir, errors, "auditOfficePreviewOpenContract", typesRel);
+  if (indexText === undefined || typesText === undefined) return { errors, hasOpen: false };
+  const hasStreamOpen = /@Remote\s*\(\s*\{\s*mode:\s*['"]stream['"]\s*\}\s*\)\s+open\s*\([^)]*request:\s*OfficeOpenRequest\b/u.test(indexText);
+  if (!hasStreamOpen) {
+    errors.push(`${indexRel}: @Remote({ mode: 'stream' }) open no longer accepts request: OfficeOpenRequest; align client/remote-workspace-display.js`);
+  }
+  const reqMatch = /interface\s+OfficeOpenRequest\s*\{([^}]*)\}/su.exec(typesText);
+  const reqBody = reqMatch?.[1] ?? "";
+  const hasHostId = /readonly\s+hostId\?:\s*string\b/u.test(reqBody);
+  const hasPath = /readonly\s+path:\s*string\b/u.test(reqBody);
+  if (!reqMatch || !hasHostId || !hasPath) {
+    errors.push(`${typesRel}: OfficeOpenRequest no longer declares readonly hostId?: string and readonly path: string; align client/remote-workspace-display.js`);
+  }
+  const hasOpen = hasStreamOpen && Boolean(reqMatch) && hasHostId && hasPath;
+  return { errors, hasOpen };
+}
+
+/**
+ * Run all upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1810,6 +1843,7 @@ export function auditOfficeKitRenderContract(upstreamDir) {
  *   fsWriteOptionsContract: { methods: string[] },
  *   agentPresetSelectContract: { hasSelect: boolean },
  *   officeKitRenderContract: { hasRender: boolean },
+ *   officePreviewOpenContract: { hasOpen: boolean },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1843,6 +1877,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const fsWriteOptionsContract = auditFsWriteOptionsContract(resolvedUpstream);
   const agentPresetSelectContract = auditAgentPresetSelectContract(resolvedUpstream);
   const officeKitRenderContract = auditOfficeKitRenderContract(resolvedUpstream);
+  const officePreviewOpenContract = auditOfficePreviewOpenContract(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -1867,6 +1902,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...fsWriteOptionsContract.errors,
     ...agentPresetSelectContract.errors,
     ...officeKitRenderContract.errors,
+    ...officePreviewOpenContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -1896,6 +1932,7 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     fsWriteOptionsContract: { methods: fsWriteOptionsContract.methods },
     agentPresetSelectContract: { hasSelect: agentPresetSelectContract.hasSelect },
     officeKitRenderContract: { hasRender: officeKitRenderContract.hasRender },
+    officePreviewOpenContract: { hasOpen: officePreviewOpenContract.hasOpen },
     presetDiffs,
     upgrades,
   };

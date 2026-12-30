@@ -659,51 +659,80 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
   // placeholder display paths map back to the Host coordinate and the returned
   // `absolutePath` maps back to the displayed Linux path, while leaving the
   // Blob bytes untouched.
-  /** @type {WeakSet<object>} */
-  const wrappedOfficeKits = new WeakSet();
   /**
-   * Wrap `render` on one `remote:officeKit` implementation object.
-   * @param {unknown} candidate - raw or proxied `remote:officeKit` service.
-   * @returns {(() => void) | undefined} disposer, or undefined when absent/already wrapped.
+   * Wrap one method on an optional Remote service immediately when present, or
+   * lazily when it mounts after this adapter installs.
+   * @param {"remote:officeKit" | "remote:officePreview"} serviceName - optional Remote service key.
+   * @param {string} methodName - method name to replace on the raw service object.
+   * @param {(raw: object, original: Function) => Function} buildWrapper - builds the replacement method.
+   * @param {string} label - effect label for lazy disposal.
    */
-  const wrapOfficeKit = (candidate) => {
-    const rawOfficeKit = rawService(candidate);
-    if (rawOfficeKit === undefined || rawOfficeKit === null || typeof rawOfficeKit !== "object") return undefined;
-    if (wrappedOfficeKits.has(rawOfficeKit)) return undefined;
-    const origRender = Reflect.get(rawOfficeKit, "render");
-    if (typeof origRender !== "function") return undefined;
-    /** @param {string} sessionId @param {unknown} target @param {...unknown} rest */
-    const wrappedRender = async function (sessionId, target, ...rest) {
+  const attachOptionalRemote = (serviceName, methodName, buildWrapper, label) => {
+    /** @type {WeakSet<object>} */
+    const wrapped = new WeakSet();
+    /** @param {unknown} candidate */
+    const wrap = (candidate) => {
+      const raw = rawService(candidate);
+      if (raw === undefined || raw === null || typeof raw !== "object" || wrapped.has(raw)) return undefined;
+      const orig = Reflect.get(raw, methodName);
+      if (typeof orig !== "function") return undefined;
+      const undo = replaceMethod(raw, methodName, buildWrapper(raw, orig));
+      if (undo === undefined) return undefined;
+      wrapped.add(raw);
+      return () => { wrapped.delete(raw); undo(); };
+    };
+    const immediate = wrap(service(ctx, serviceName));
+    if (immediate !== undefined) {
+      disposers.push(immediate);
+      return;
+    }
+    const injectFn = Reflect.get(ctx, "inject");
+    if (typeof injectFn === "function") {
+      const fork = injectFn.call(ctx, [serviceName], (/** @type {ClientScope} */ scope) => {
+        const disp = wrap(service(scope, serviceName));
+        if (disp !== undefined) scope.effect(() => disp, label);
+      });
+      if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
+        disposers.push(() => { Reflect.get(fork, "dispose").call(fork); });
+      }
+    }
+  };
+  attachOptionalRemote(
+    "remote:officeKit",
+    "render",
+    (rawOfficeKit, origRender) => async function (/** @type {string} */ sessionId, /** @type {unknown} */ target, /** @type {unknown[]} */ ...rest) {
       if (isRemoteLocation(target)) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
       ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
       const m = mappings.get(sessionId);
       if (m === undefined) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
       const result = await origRender.call(rawOfficeKit, sessionId, mapTargetToLocal(m, target), ...rest);
       return mapObject(result, m, localToRemotePath);
-    };
-    const undo = replaceMethod(rawOfficeKit, "render", wrappedRender);
-    if (undo === undefined) return undefined;
-    wrappedOfficeKits.add(rawOfficeKit);
-    return () => {
-      wrappedOfficeKits.delete(rawOfficeKit);
-      undo();
-    };
-  };
-  const immediateOfficeKit = wrapOfficeKit(service(ctx, "remote:officeKit"));
-  if (immediateOfficeKit !== undefined) {
-    disposers.push(immediateOfficeKit);
-  } else {
-    const injectFn = Reflect.get(ctx, "inject");
-    if (typeof injectFn === "function") {
-      const fork = injectFn.call(ctx, ["remote:officeKit"], (/** @type {ClientScope} */ scope) => {
-        const disp = wrapOfficeKit(service(scope, "remote:officeKit"));
-        if (disp !== undefined) scope.effect(() => disp, "wsl-env: remote officeKit path display");
-      });
-      if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
-        disposers.push(() => { Reflect.get(fork, "dispose").call(fork); });
+    },
+    "wsl-env: remote officeKit path display",
+  );
+  // Optional: DSH 0.4.1-alpha.1 routes native Office frame-forwarding previews
+  // through `officePreview.open(sessionId, request, signal)`, where `request`
+  // carries optional `hostId` and absolute `path` alongside view identity.
+  // Wrap it immediately or lazily so placeholder display paths map back to the
+  // Host coordinate while preserving `hostId`, `address`, `owner`, `revision`,
+  // and streamed progress frames untouched.
+  attachOptionalRemote(
+    "remote:officePreview",
+    "open",
+    (rawOfficePreview, origOpen) => async function* (/** @type {string} */ sessionId, /** @type {unknown} */ request, /** @type {unknown[]} */ ...rest) {
+      if (isRemoteLocation(request)) {
+        const stream = await origOpen.call(rawOfficePreview, sessionId, request, ...rest);
+        for await (const frame of stream) yield frame;
+        return;
       }
-    }
-  }
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      const mappedRequest = m === undefined ? request : mapTargetToLocal(m, request);
+      const stream = await origOpen.call(rawOfficePreview, sessionId, mappedRequest, ...rest);
+      for await (const frame of stream) yield frame;
+    },
+    "wsl-env: remote officePreview path display",
+  );
   const hasHostQuery = (/** @type {string} */ address) => {
     const queryIndex = address.indexOf("?");
     if (queryIndex === -1) return false;

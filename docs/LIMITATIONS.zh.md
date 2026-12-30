@@ -514,9 +514,10 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 - **已在 DSH `0.4.1-alpha.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
     继承（`subagent` / `subagent_fork`）由上游 `0.4.1-alpha.1` 原生支持；
-  - 侧栏 Office 文档预览（`remote:officeKit.render`）支持 `WorkspaceLocation`
-    并经 `workspaceFiles.readFileBytes` 读取字节；`client/remote-workspace-display.js`
-    可选包装 `render`（含延迟挂载）以映射占位路径并保留 `hostId` 与 `Blob` 原样透传；
+  - 侧栏 Office 文档预览（`remote:officeKit.render`）与原生 Office 帧转发预览
+    （`remote:officePreview.open`）均支持可选 `hostId` 与绝对 `path` 并经
+    `workspaceFiles` 读取字节；`client/remote-workspace-display.js` 可选包装两者
+    （含延迟挂载）以映射占位路径并保留 `hostId`、视图身份、流式帧与 `Blob` 原样透传；
   - `tool-cua`（`@deepseek-ai/dsh-tool-cua`）在 Layer A `preset-wsl` 中保持与上游
     `standard` 一致开启，在 Layer B `preset-wsl-exec-host` 中显式 `disabled: true`；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；

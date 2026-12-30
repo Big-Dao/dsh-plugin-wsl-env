@@ -754,3 +754,84 @@ test("optional remote:officeKit.render maps placeholder paths (including lazy in
   assert.equal(injectedDisposed, true, "disposing adapter tears down lazy officeKit inject");
   assert.equal(officeKit.render, origRender, "lazy officeKit render wrapper is restored on dispose");
 });
+
+test("optional remote:officePreview.open maps placeholder paths (including lazy inject) and preserves hostId and view identity", async () => {
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  /** @type {Array<[string, unknown]>} */
+  const openCalls = [];
+  const sessions = { list: { getSnapshot: () => ({ byId: { s1: { cwd: local } }, projectionsBySession: {} }), subscribe: () => () => {} } };
+  const files = { async stat() { return { ok: true }; } };
+  const officePreview = {
+    async *open(/** @type {string} */ sessionId, /** @type {any} */ request) {
+      openCalls.push([sessionId, request]);
+      yield { kind: "stage", stage: "document" };
+      yield { kind: "opened", document: { documentId: "d1" } };
+    },
+  };
+  const origOpen = officePreview.open;
+  /** @type {Array<() => void>} */
+  const scopeCleanups = [];
+  /** @type {((scope: any) => void) | undefined} */
+  let lazyCallback;
+  let injectedDisposed = false;
+  /** @type {Map<string, any>} */
+  const services = new Map();
+  services.set("sessions", sessions);
+  services.set("remote:workspaceFiles", files);
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => new Response(JSON.stringify({ sessionId: "s1", localPath: local, remoteCwd: remote }), {
+    headers: { "content-type": "application/json" },
+  }));
+  const ctx = {
+    get: (/** @type {string} */ name) => services.get(name),
+    inject: (/** @type {string[]} */ deps, /** @type {(scope: any) => void} */ cb) => {
+      if (deps.includes("remote:officePreview")) {
+        lazyCallback = cb;
+        return { dispose: () => { injectedDisposed = true; for (const fn of scopeCleanups.splice(0)) fn(); } };
+      }
+      return { dispose: () => {} };
+    },
+  };
+  const collect = async (/** @type {AsyncIterable<any>} */ stream) => {
+    /** @type {any[]} */
+    const frames = [];
+    for await (const frame of stream) frames.push(frame);
+    return frames;
+  };
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
+  try {
+    assert.ok(lazyCallback !== undefined, "lazy remote:officePreview inject registered when service mounts later");
+    services.set("remote:officePreview", officePreview);
+    lazyCallback({
+      get: (/** @type {string} */ name) => services.get(name),
+      effect: (/** @type {() => (() => void)} */ fn) => { const d = fn(); if (typeof d === "function") scopeCleanups.push(d); },
+    });
+
+    const hostReq = { address: "dsh-resource://file/session/s1/doc.docx?host=wsl-ubuntu", owner: "tab-1", revision: 3, hostId: "wsl-ubuntu", path: `${remote}/doc.docx` };
+    assert.deepEqual(await collect(officePreview.open("s1", hostReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[0], ["s1", hostReq]);
+
+    const localReq = { address: "dsh-resource://file/session/s1/doc.docx", owner: "tab-2", revision: 4, path: `${remote}/doc.docx` };
+    assert.deepEqual(await collect(officePreview.open("s1", localReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[1], ["s1", { ...localReq, path: `${local}\\doc.docx` }]);
+
+    const unmappedReq = { address: "dsh-resource://file/session/s-none/plain.docx", owner: "tab-3", revision: 1, path: "C:\\plain.docx" };
+    assert.deepEqual(await collect(officePreview.open("s-none", unmappedReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[2], ["s-none", unmappedReq]);
+  } finally {
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(injectedDisposed, true, "disposing adapter tears down lazy officePreview inject");
+  assert.equal(officePreview.open, origOpen, "lazy officePreview open wrapper is restored on dispose");
+});

@@ -5918,14 +5918,43 @@
       d = replaceMethod(rawFiles, "changes", wrappedChanges);
       if (d) disposers.push(d);
     }
-    const wrappedOfficeKits = /* @__PURE__ */ new WeakSet();
-    const wrapOfficeKit = (candidate) => {
-      const rawOfficeKit = rawService(candidate);
-      if (rawOfficeKit === void 0 || rawOfficeKit === null || typeof rawOfficeKit !== "object") return void 0;
-      if (wrappedOfficeKits.has(rawOfficeKit)) return void 0;
-      const origRender = Reflect.get(rawOfficeKit, "render");
-      if (typeof origRender !== "function") return void 0;
-      const wrappedRender = async function(sessionId, target, ...rest) {
+    const attachOptionalRemote = (serviceName, methodName, buildWrapper, label) => {
+      const wrapped = /* @__PURE__ */ new WeakSet();
+      const wrap = (candidate) => {
+        const raw = rawService(candidate);
+        if (raw === void 0 || raw === null || typeof raw !== "object" || wrapped.has(raw)) return void 0;
+        const orig = Reflect.get(raw, methodName);
+        if (typeof orig !== "function") return void 0;
+        const undo = replaceMethod(raw, methodName, buildWrapper(raw, orig));
+        if (undo === void 0) return void 0;
+        wrapped.add(raw);
+        return () => {
+          wrapped.delete(raw);
+          undo();
+        };
+      };
+      const immediate = wrap(service(ctx, serviceName));
+      if (immediate !== void 0) {
+        disposers.push(immediate);
+        return;
+      }
+      const injectFn = Reflect.get(ctx, "inject");
+      if (typeof injectFn === "function") {
+        const fork = injectFn.call(ctx, [serviceName], (scope) => {
+          const disp = wrap(service(scope, serviceName));
+          if (disp !== void 0) scope.effect(() => disp, label);
+        });
+        if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
+          disposers.push(() => {
+            Reflect.get(fork, "dispose").call(fork);
+          });
+        }
+      }
+    };
+    attachOptionalRemote(
+      "remote:officeKit",
+      "render",
+      (rawOfficeKit, origRender) => async function(sessionId, target, ...rest) {
         if (isRemoteLocation(target)) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
         ensureMapping(sessionId);
         const waiting = pending.get(sessionId);
@@ -5934,32 +5963,28 @@
         if (m === void 0) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
         const result = await origRender.call(rawOfficeKit, sessionId, mapTargetToLocal(m, target), ...rest);
         return mapObject(result, m, localToRemotePath);
-      };
-      const undo = replaceMethod(rawOfficeKit, "render", wrappedRender);
-      if (undo === void 0) return void 0;
-      wrappedOfficeKits.add(rawOfficeKit);
-      return () => {
-        wrappedOfficeKits.delete(rawOfficeKit);
-        undo();
-      };
-    };
-    const immediateOfficeKit = wrapOfficeKit(service(ctx, "remote:officeKit"));
-    if (immediateOfficeKit !== void 0) {
-      disposers.push(immediateOfficeKit);
-    } else {
-      const injectFn = Reflect.get(ctx, "inject");
-      if (typeof injectFn === "function") {
-        const fork = injectFn.call(ctx, ["remote:officeKit"], (scope) => {
-          const disp = wrapOfficeKit(service(scope, "remote:officeKit"));
-          if (disp !== void 0) scope.effect(() => disp, "wsl-env: remote officeKit path display");
-        });
-        if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
-          disposers.push(() => {
-            Reflect.get(fork, "dispose").call(fork);
-          });
+      },
+      "wsl-env: remote officeKit path display"
+    );
+    attachOptionalRemote(
+      "remote:officePreview",
+      "open",
+      (rawOfficePreview, origOpen) => async function* (sessionId, request, ...rest) {
+        if (isRemoteLocation(request)) {
+          const stream2 = await origOpen.call(rawOfficePreview, sessionId, request, ...rest);
+          for await (const frame of stream2) yield frame;
+          return;
         }
-      }
-    }
+        ensureMapping(sessionId);
+        const waiting = pending.get(sessionId);
+        if (waiting !== void 0) await waiting;
+        const m = mappings.get(sessionId);
+        const mappedRequest = m === void 0 ? request : mapTargetToLocal(m, request);
+        const stream = await origOpen.call(rawOfficePreview, sessionId, mappedRequest, ...rest);
+        for await (const frame of stream) yield frame;
+      },
+      "wsl-env: remote officePreview path display"
+    );
     const hasHostQuery = (address) => {
       const queryIndex = address.indexOf("?");
       if (queryIndex === -1) return false;

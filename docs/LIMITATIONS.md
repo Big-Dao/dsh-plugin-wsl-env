@@ -840,11 +840,12 @@ directories proceed.
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
     `subagent_fork`) are supported natively by upstream `0.4.1-alpha.1`;
-  - Office sidebar previews (`remote:officeKit.render`) accept
-    `WorkspaceLocation` and read bytes through `workspaceFiles.readFileBytes`;
-    `client/remote-workspace-display.js` optionally wraps `render` (including
-    lazy mount) to map placeholder coordinates while keeping `hostId` and `Blob`
-    payloads untouched.
+  - Office sidebar previews (`remote:officeKit.render`) and native Office
+    frame-forwarding previews (`remote:officePreview.open`) accept optional
+    `hostId` plus absolute `path` and read bytes through `workspaceFiles`;
+    `client/remote-workspace-display.js` optionally wraps both (including lazy
+    mount) to map placeholder coordinates while keeping `hostId`, view
+    identity, streamed frames, and `Blob` payloads untouched.
   - `tool-cua` (`@deepseek-ai/dsh-tool-cua`) stays enabled in Layer A
     `preset-wsl` (matching upstream `standard`) and is explicitly disabled in
     Layer B `preset-wsl-exec-host`.

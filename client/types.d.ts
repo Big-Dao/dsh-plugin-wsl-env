@@ -307,6 +307,9 @@ type ClientServiceMap = {
     render?: (sessionId: string, target: unknown, ...rest: unknown[]) => Promise<unknown>;
     generation?: (signal?: AbortSignal) => Promise<unknown>;
   };
+  "remote:officePreview"?: {
+    open?: (sessionId: string, request: unknown, ...rest: unknown[]) => AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
+  };
   /** Official Execution Host client Remote; `createWorkspace` marks the remote-workspace capable release. */
   "remote:execHostOption"?: { createWorkspace?: unknown };
   resources: Record<string, unknown>;

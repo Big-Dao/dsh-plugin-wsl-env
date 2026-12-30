@@ -27,7 +27,6 @@ import { FsError, FsTargetKey, FsVersion } from "@deepseek-ai/dsh-fs";
 import type { FileSystem, FsErrorCode, FsInfo, FsTarget } from "@deepseek-ai/dsh-fs";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
-import { environmentSnapshot } from "./environment-watch.js";
 import { isDeniedReadPath } from "./deny-reads.js";
 import { WslRemoteWorkspaceFiles } from "./exec-host-files.js";
 import {
@@ -38,8 +37,9 @@ import {
   type WslLspEnvironmentPolicy,
 } from "./lsp-confinement.js";
 import { isWslUnc, linuxPathContains, posixToUnc, uncToPosix, isPosixAbsolute } from "./paths.js";
-import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore, type RemoteWorkspaceMarker } from "./remote-workspace-files.js";
+import { resolveExecHostDistro } from "./provider-common.js";
+import { isWslHost } from "./wsl-hosts.js";
 
 /** Loader row identity. */
 export const name = "lsp-fs-wsl";
@@ -64,29 +64,6 @@ export function linuxFileUrl(linuxPath: string): string {
   const normalized = posix.normalize(linuxPath);
   const encoded = normalized.split("/").map((segment) => encodeURIComponent(segment)).join("/");
   return `file://${encoded.startsWith("/") ? "" : "/"}${encoded}`;
-}
-
-function isWslHost(ctx: Context, host: string): boolean {
-  if (/^wsl-/iu.test(host)) return true;
-  try {
-    return environmentSnapshot(ctx as { get?: (name: string) => unknown }).confinedHandles?.includes(host) === true;
-  } catch {
-    return false;
-  }
-}
-
-function resolveDistro(ctx: Context, handle: string): string {
-  try {
-    const registry = (ctx as { get?: (name: string) => unknown }).get?.("execHosts") as
-      | { get?: (value: string) => { displayName?: unknown } | undefined; list?: () => Array<{ handle?: unknown; displayName?: unknown }> }
-      | undefined;
-    const entry = registry?.get?.(handle) ?? registry?.list?.()?.find((item) => String(item.handle) === handle);
-    const display = typeof entry?.displayName === "string" ? entry.displayName.trim() : "";
-    if (display.length > 0 && !/\s/u.test(display)) return display;
-  } catch {
-    // Fall through to the handle convention.
-  }
-  return distroFromWslHandle(handle);
 }
 
 const WORKTREE_RELATIVE_RE = /(?:^|\/)\.agents\/worktrees\/[^/]+$/u;
@@ -152,7 +129,7 @@ export class WslLspFileSystem {
     if (!isPosixAbsolute(normalizedRoot)) {
       throw new FsError(`LSP workspace root is not a WSL POSIX path: ${JSON.stringify(root)}`, "FS_IO_ERROR");
     }
-    const distro = resolveDistro(this.ctx, handle);
+    const distro = resolveExecHostDistro(this.ctx, handle);
     if (distro.length === 0 || !isWslHost(this.ctx, handle)) {
       throw new FsError(`LSP filesystem only serves WSL execution hosts; ${JSON.stringify(handle)} is not a WSL host`, "FS_IO_ERROR");
     }

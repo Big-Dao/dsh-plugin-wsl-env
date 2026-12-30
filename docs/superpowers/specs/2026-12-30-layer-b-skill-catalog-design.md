@@ -67,7 +67,7 @@ watch: true,   // was false — the upstream default
 
 ### 4.4 生命周期
 
-内层 provider 的 `disposal` 绑定在同一 `control.signal` 上（上游在 `list()` 中 `this.disposal ??= this.watchManager.dispose()`），行释放时 chokidar 关闭；晚到的文件系统回调被上游 contain。
+内层 provider 的 watcher 关闭是显式 `dispose()`（上游不随 `control.signal` 中止），因此我们的 provider 把 `dispose` 转发给内层，供注册表在行释放时调用；晚到的文件系统回调被上游 contain。
 
 ## 5. 错误处理与边界
 

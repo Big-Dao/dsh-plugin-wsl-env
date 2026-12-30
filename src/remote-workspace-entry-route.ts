@@ -16,7 +16,12 @@ export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
 export const REMOTE_WORKSPACE_RESOLVE_PATH = "/api/wsl-env/remote-workspaces/resolve";
 export const Config = z.object({ remoteWorkspaceStore: z.string().default(""), allowedHosts: z.array(z.string()).default([]) });
-export interface EntryRouteOptions { readonly store: string; readonly allowedHosts: readonly string[] | (() => readonly string[]) }
+export interface EntryRouteOptions {
+  readonly store: string;
+  readonly allowedHosts: readonly string[] | (() => readonly string[]);
+  /** Names the distro an admitted handle serves; the route then skips the `wsl-<distro>` shape check for it. */
+  readonly distroOf?: (host: string) => string;
+}
 /**
  * Resolve a request's WSL handle against the enabled hosts case-insensitively
  * and return the canonical registered handle. An ambiguous match is a
@@ -41,7 +46,7 @@ export function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (
     const allowed = allowedWslHost(host, allowedHosts);
     if ("error" in allowed) return jsonResponse({ error: allowed.error }, allowed.status);
     try {
-      const plan = planRemoteWorkspaceEntry({ store: options.store, host: allowed.handle, remoteCwd });
+      const plan = planRemoteWorkspaceEntry({ store: options.store, host: allowed.handle, remoteCwd, ...(options.distroOf === undefined ? {} : { distro: options.distroOf(allowed.handle) }) });
       const result = await createRemoteWorkspacePlaceholder(plan);
       return jsonResponse({ path: result.placeholderPath, host: result.host, remoteCwd: result.remoteCwd, created: result.created }, result.created ? 201 : 200);
     } catch (error) {
@@ -74,7 +79,7 @@ export function apply(ctx: RouteContextFace, config: { remoteWorkspaceStore?: st
     const configuredHosts = config.allowedHosts ?? [];
     const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
     const hostList = configuredHosts.length > 0 ? configuredHosts : () => wslHostHandles(ctx);
-    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: hostList });
+    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: hostList, distroOf: (host) => resolveExecHostDistro(ctx, host) });
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
     const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId, hint) => {
       const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;

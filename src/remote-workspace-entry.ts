@@ -38,14 +38,24 @@ export class RemoteWorkspaceEntryError extends Error {
 /**
  * Turn a chosen host and native remote directory into an idempotent placeholder plan.
  * @param input - absolute local placeholder store, WSL execution host and chosen WSL directory.
+ *   The distro comes by one of two paths: a non-empty `distro` is taken as given
+ *   and the handle is not shape-checked (the route already admitted it against the
+ *   registry, so a custom handle such as `my-distro` is vouched for); without one,
+ *   the handle must follow the `wsl-<distro>` convention and the distro is its suffix.
  * @returns paths and marker content the service will create.
  */
-export function planRemoteWorkspaceEntry(input: { readonly store: string; readonly host: string; readonly remoteCwd: string }): RemoteWorkspaceEntryPlan {
+export function planRemoteWorkspaceEntry(input: { readonly store: string; readonly host: string; readonly remoteCwd: string; readonly distro?: string }): RemoteWorkspaceEntryPlan {
   const store = input.store.trim();
   if (store.length === 0 || !isAbsolute(store)) throw new RemoteWorkspaceEntryError("workspace store must be an absolute local path", "REMOTE_WORKSPACE_INPUT");
   const host = input.host.trim();
-  if (!/^wsl-[A-Za-z0-9._-]+$/u.test(host)) throw new RemoteWorkspaceEntryError(`execution host ${JSON.stringify(host)} is not a WSL handle`, "REMOTE_WORKSPACE_INPUT");
-  const distro = host.slice(4);
+  const given = input.distro?.trim() ?? "";
+  let distro: string;
+  if (given.length > 0) {
+    distro = given;
+  } else {
+    if (!/^wsl-[A-Za-z0-9._-]+$/u.test(host)) throw new RemoteWorkspaceEntryError(`execution host ${JSON.stringify(host)} is not a WSL handle`, "REMOTE_WORKSPACE_INPUT");
+    distro = host.slice(4);
+  }
   let normalized: string | undefined;
   try { normalized = normalizeWslNativeDirectoryPath(input.remoteCwd.trim(), distro, "remoteCwd"); }
   catch (error) { throw new RemoteWorkspaceEntryError(error instanceof Error ? error.message : String(error), "REMOTE_WORKSPACE_INPUT"); }

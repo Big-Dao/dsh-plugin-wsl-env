@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import test from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import test from "node:test";
 import { writeFileSync } from "node:fs";
 import { registerWslHost } from "../lib/environment-watch.js";
 import { apply, REMOTE_WORKSPACE_RESOLVE_PATH, createRemoteWorkspaceEntryHandler } from "../lib/remote-workspace-entry-route.js";
@@ -101,13 +101,21 @@ test("the entry handler admits a configured custom handle", async () => {
   try {
     const store = join(root, "store");
     mkdirSync(store, { recursive: true });
-    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: ["wsl-ubuntu", "my-distro"] });
+    const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: ["wsl-ubuntu", "my-distro"], distroOf: () => "ubuntu" });
     const response = await handler(new Request("http://local/entry", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ host: "my-distro", remoteCwd: "/home/u/proj" }),
     }));
-    assert.notEqual(response.status, 403, "a registered custom handle is not refused as invalid");
+    assert.equal(response.status, 201, "an admitted custom handle is created, not refused as an invalid WSL handle");
+    const created = /** @type {{ path: string, host: string, remoteCwd: string }} */ (await response.json());
+    assert.equal(created.host, "my-distro");
+    assert.equal(created.remoteCwd, "/home/u/proj", "the given distro drove the path normalisation, not a sliced suffix");
+    // The marker records host/cwd/directory only; the distro is resolved from the registry at read time.
+    const marker = JSON.parse(readFileSync(join(store, `${created.path.slice(store.length + 1).split(/[\\/]/u)[0]}.json`), "utf8"));
+    assert.equal(marker.host, "my-distro");
+    assert.equal(marker.cwd, "/home/u/proj");
+    assert.equal(marker.distro, undefined, "the marker carries no distro field; the plan consumed it, the store does not persist it");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

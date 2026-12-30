@@ -20,6 +20,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
 export interface EntryRouteOptions {
     readonly store: string;
     readonly allowedHosts: readonly string[] | (() => readonly string[]);
+    /** Names the distro an admitted handle serves; the route then skips the `wsl-<distro>` shape check for it. */
+    readonly distroOf?: (host: string) => string;
 }
 /** Build the exact-Fetch POST handler; exported for route-level tests. */
 export declare function createRemoteWorkspaceEntryHandler(options: EntryRouteOptions): (request: Request) => Promise<Response>;

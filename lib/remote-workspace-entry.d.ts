@@ -19,12 +19,17 @@ export declare class RemoteWorkspaceEntryError extends Error {
 /**
  * Turn a chosen host and native remote directory into an idempotent placeholder plan.
  * @param input - absolute local placeholder store, WSL execution host and chosen WSL directory.
+ *   The distro comes by one of two paths: a non-empty `distro` is taken as given
+ *   and the handle is not shape-checked (the route already admitted it against the
+ *   registry, so a custom handle such as `my-distro` is vouched for); without one,
+ *   the handle must follow the `wsl-<distro>` convention and the distro is its suffix.
  * @returns paths and marker content the service will create.
  */
 export declare function planRemoteWorkspaceEntry(input: {
     readonly store: string;
     readonly host: string;
     readonly remoteCwd: string;
+    readonly distro?: string;
 }): RemoteWorkspaceEntryPlan;
 /** Result of placeholder creation; `created: false` means an identical entry already existed. */
 export interface RemoteWorkspaceEntryResult extends RemoteWorkspaceEntryPlan {

@@ -17,6 +17,12 @@
  * hosts receive nothing from this provider: upstream already scans host roots
  * for them, or their own machine home is the right root.
  *
+ * Host roots are ranked one step ahead of the distro's same-source roots (399 / 499
+ * against upstream's 400 / 500: lower number wins) so the host copy wins a same-name tie, and the
+ * wrapped provider watches them: a change under a host root invalidates the
+ * catalog through the provider control until {@link SkillProvider.dispose} closes
+ * the watchers.
+ *
  * This is a TypeScript source built to `lib/wsl-host-skills.js`; edit THIS
  * file and run `pnpm run build` — the artifact under `lib/` is generated, and
  * `pnpm test` fails when it drifts.
@@ -38,8 +44,8 @@ export const name = "wsl-host-skills";
 /** Skill provider name registered on `ctx.skills`; also shown in skill definitions. */
 export const WSL_HOST_SKILL_PROVIDER = "wsl-host-user-skills";
 
-const USER_DSH_RANK = 400;
-const USER_AGENTS_RANK = 500;
+const USER_DSH_RANK = 399;
+const USER_AGENTS_RANK = 499;
 
 /** Structural copy of the upstream skill caller context this provider reads. */
 interface SkillLookupOptions {
@@ -100,12 +106,15 @@ interface SkillProvider {
   readonly name: string;
   list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | { readonly candidates: readonly SkillCandidate[]; readonly complete: boolean }>;
   get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+  /** Close the wrapped provider's watchers; the registry calls it on dispose. */
+  dispose(): Promise<void>;
 }
 
 /** Operations the wrapped upstream filesystem provider exposes to this module. */
 interface InnerSkillProvider {
   list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | { readonly candidates: readonly SkillCandidate[]; readonly complete: boolean }>;
   get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+  dispose(): Promise<void>;
 }
 
 /** Module shape of `@deepseek-ai/dsh-skill-filesystem` read at runtime. */
@@ -300,7 +309,7 @@ export function createWslHostSkillsProvider(
     providerName: WSL_HOST_SKILL_PROVIDER,
     includeDefaultRoots: false,
     customSkillDirs: [dshSkills, agentsSkills],
-    watch: false,
+    watch: true,
   });
   for (const problem of hostSkillRootMappingProblems(env, home, { dshHome: options.dshHome, agentsHome: options.agentsHome }, options.exists)) {
     logger.warn(`wsl-host-skills: skipping host user skill root ${problem}; the distro cannot see it, so put DSH_HOME / DSH_AGENTS_HOME on a Windows drive or use the default %USERPROFILE% roots`);
@@ -333,6 +342,7 @@ export function createWslHostSkillsProvider(
       if (definition === undefined) return undefined;
       return relabelDefinition(definition, host, toLinuxPath);
     },
+    dispose: () => inner.dispose(),
   };
 }
 

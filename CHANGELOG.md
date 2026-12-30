@@ -27,11 +27,16 @@ archive for its decade.
 
 - **Unmapped host skill roots are named in the session.** When `DSH_HOME` or `DSH_AGENTS_HOME` points off the Windows drives, `wsl-host-skills` used to skip the root silently; a distro-native session now gets a `wsl-preflight` notice (`no-wsl-mount-mapping`, remedy included) and the provider logs the skip once. Added `test/wsl-host-skills.test.mjs` and `test/preflight.test.mjs`.
 
+### Changed
+
+- **Same-name Layer B skills now resolve to the Windows-host copy.** `wsl-host-skills` relabels host candidates one rank step below the distro's same-source roots (399 vs 400, 499 vs 500); before, the distro copy won only because upstream's provider registers first, and nothing documented it. `.dsh/skills` still outranks `.agents/skills` across both sources.
+
 ### Fixed
 
 - **Layer B sessions now discover Windows-host user skills (`~/.dsh/skills`, `~/.agents/skills`).** A WSL-only-machine skill lookup previously read user roots from the distro home, which a desktop install does not populate, so every user skill silently vanished from the catalog. New global row `wsl-host-skills` (`src/wsl-host-skills.ts`) registers an additional `ctx.skills` provider only for WSL-only-machine lookups: it delegates discovery and parsing to the real upstream `FileSystemSkillProvider` over the Windows host user directories, then relabels each candidate with the WSL execution-host handle and `/mnt/<drive>/…` path. Standard, switchable and non-WSL lookups are untouched. Added `test/wsl-host-skills.test.mjs`.
 - **A custom `environment-wsl` `handle:` works everywhere.** The row now records every WSL handle with its distro in a registry the plugin's rows read through shared queries (`src/wsl-hosts.ts`), so LSP, run_code, the ptc runtime, workspace migration, the remote-workspace entry route, the run_code prompt note, the status panel and Layer B user skills recognise a custom handle without the `wsl-` prefix; the `wsl-<distro>` convention and the confined mark stay as the fallbacks when the registry is not mounted. Added `test/remote-workspace-entry-route.test.mjs`, `test/preflight.test.mjs`, `test/cwd-prompt.test.mjs` and `test/status.test.mjs`.
 - **A custom `displayName` no longer passes for a distro name.** `resolveExecHostDistro` reads the registry first; the display-name heuristic and the `wsl-<distro>` convention apply only to unregistered handles.
+- **Host user skill changes are visible without a restart.** The Layer B provider now watches the Windows host skill roots through the upstream provider (chokidar) and forwards `dispose`; a change invalidates the catalog and shows up at the next collection instead of only after a restart. Added the watch and rank cases to `test/wsl-host-skills.test.mjs`.
 
 ## [0.48.0-alpha.2] - 2026-12-30
 

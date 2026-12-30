@@ -17,7 +17,7 @@ import type { ExecHostRegistry } from "@deepseek-ai/dsh-exec-host";
 import { validateDenyReadsConfig } from "./deny-reads.js";
 import { validateAllowDevicesConfig } from "./allowed-devices.js";
 import { registerConfiguredWritableRoots, validateWritableRootsByDistroConfig, validateWritableRootsConfig } from "./writable-roots.js";
-import { markConfinedWslEnvironment } from "./environment-watch.js";
+import { markConfinedWslEnvironment, registerWslHost } from "./environment-watch.js";
 import { createWslEnvironmentTransport } from "./environment-wsl-core.js";
 import {
   WSL_ENVIRONMENT_SHARED_SCHEMA,
@@ -85,9 +85,17 @@ export function apply(ctx: Context, config: WslEnvironmentConfig): void {
       { handle: execHosts.handle(handleName), displayName },
       transport,
     );
+    // Every WSL handle is recorded with its distro, confined or not: the shared
+    // queries in wsl-hosts.ts recognise a custom `handle:` through this record,
+    // where the `wsl-<distro>` convention cannot.
+    const unrecord = registerWslHost(execHosts, handleName, distro);
+    if (unrecord === undefined) {
+      ctx.logger?.warn?.(`environment-wsl: could not record ${JSON.stringify(handleName)} in the WSL host registry; other rows fall back to the wsl- handle convention for it`);
+    }
     const unmark = confined ? markConfinedWslEnvironment(execHosts, handleName) : () => {};
     return () => {
       unmark();
+      unrecord?.();
       unregister();
     };
   }, `environment-wsl:${handleName}`);

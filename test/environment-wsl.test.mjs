@@ -64,7 +64,8 @@ import {
   defaultDaemonRuntime,
   filterDiscoveredDistros,
 } from "../lib/environment-wsl-config.js";
-import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { environmentSnapshot, isConfinedWslHandle, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { isWslHost, wslHostDistro } from "../lib/wsl-hosts.js";
 import { resetAllowedDevicesCache } from "../lib/allowed-devices.js";
 import { policyText } from "../lib/cwd-prompt.js";
 import { getCachedWslWatchRuntime, resetWslWatchRuntimeCache } from "../lib/remote-watch.js";
@@ -2008,6 +2009,21 @@ checks.push(["prepareWslEnvironmentRuntime seeds the watch runtime cache for nod
     resetWslWatchRuntimeCache();
   }
 }]);
+
+check("environment-wsl records a custom handle with its distro even when unconfined", async () => {
+  const ctx = new Context();
+  ctx.plugin(ExecHostRegistry);
+  await new Promise((r) => setTimeout(r, 20));
+  ctx.plugin(environmentWslPlugin, { distro: "ubuntu", handle: "my-distro", sandboxMode: "danger-full-access" });
+  await new Promise((r) => setTimeout(r, 20));
+  const face = { get: (/** @type {string} */ key) => key === "execHosts" ? ctx.execHosts : undefined };
+  assert.equal(String(ctx.execHosts.list()[0]?.handle), "my-distro");
+  assert.equal(isConfinedWslHandle(ctx.execHosts, "my-distro"), false, "danger-full-access is not confined");
+  assert.equal(isWslHost(face, "my-distro"), true, "recognised through the registry, not the prefix");
+  assert.equal(wslHostDistro(face, "my-distro"), "ubuntu");
+  await ctx.fiber.dispose();
+  assert.equal(isWslHost(face, "my-distro"), false, "the record leaves with the row");
+});
 
 for (const [name, fn] of checks) {
   try {

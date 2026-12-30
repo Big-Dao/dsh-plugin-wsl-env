@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, entryText, policyText, posixPath, rewriteQuotedUnc } from "../lib/cwd-prompt.js";
 import { markConfinedWslEnvironment } from "../lib/environment-watch.js";
+import { markWslPtcRuntimeActive } from "../lib/ptc-wsl-bridge.js";
 
 const UNC = "\\\\wsl.localhost\\ubuntu\\home\\you\\proj";
 const POSIX = "/home/you/proj";
@@ -473,6 +474,33 @@ check("a WSL execution-host session gets the local-only tool guidance in its pro
   const empty = /** @type {Record<string, any> | undefined} */ (plain.entries().find((entry) => entry.name === "wsl:exec-host-tools"));
   assert.ok(empty !== undefined);
   assert.equal(empty.text({ agent: plain.agent }), "", "ordinary WSL sessions do not get the execution-host warning");
+});
+
+check("a WSL execution-host session switches exec-host-tools guidance when ptc-runtime-wsl is active", () => {
+  /** @type {Array<[string, unknown]>} */
+  const events = [];
+  const ctx = fakeCtx(events);
+  apply(/** @type {any} */ (ctx));
+  const hook = /** @type {(payload: unknown) => void} */ (events[0]?.[1]);
+  const { agent, entries } = fakeAgent(UNC, {
+    get: () => UNC,
+    host: () => ({ id: "wsl-Debian", cwd: POSIX }),
+  });
+  hook({ agent });
+  const note = /** @type {Record<string, any> | undefined} */ (entries().find((entry) => entry.name === "wsl:exec-host-tools"));
+  assert.ok(note !== undefined);
+  const unmark = markWslPtcRuntimeActive(ctx);
+  try {
+    const activeText = String(note.text({ agent }));
+    assert.match(activeText, /run_code executes inside the WSL distro via ptc-runtime-wsl/u);
+    assert.doesNotMatch(activeText, /do not call load_workspace_dependencies, run_code/u);
+    assert.match(activeText, /load_workspace_dependencies/u);
+    assert.match(activeText, /\(Execution host: wsl-Debian\)/u);
+  } finally {
+    unmark();
+  }
+  const inactiveText = String(note.text({ agent }));
+  assert.match(inactiveText, /do not call load_workspace_dependencies, run_code/u);
 });
 
 check("a Layer B session tracks dynamic worktree moves in working-directory:current and sandbox:policy", () => {

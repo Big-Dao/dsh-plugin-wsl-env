@@ -147,7 +147,7 @@ async function run(ctx, config) {
     await step(lines, record, "a workspace file operation routes through the plugin", async () => {
       const unc = uncFor(config.distro, `${config.root}/probe-fs.txt`);
       const target = await ctx.fs.resolve(unc);
-      await ctx.fs.writeText(target, "dsh-smoke-fs", undefined, undefined, fsConfined());
+      await ctx.fs.writeText(target, "dsh-smoke-fs", { createMode: 0o644 }, undefined, fsConfined());
       const read = await ctx.fs.readText(await ctx.fs.resolve(unc));
       if (read !== "dsh-smoke-fs") throw new Error(`read-back mismatch: ${JSON.stringify(read.slice(0, 120))}`);
       return unc;

@@ -125,12 +125,12 @@ check("isSupportedDaemonNode enforces ^24.22.3 || >=26.13.1 strictly", () => {
   }
 });
 
-check("parseDaemonBanner parses real protocol 1.0 daemon.js banner and rejects malformed inputs", () => {
+check("parseDaemonBanner parses real protocol 2.0 daemon.js banner and rejects malformed inputs", () => {
   const realDaemon = readFileSync(resolveDefaultDaemonPath(), "utf8");
   const parsed = parseDaemonBanner(realDaemon);
   assert.ok(parsed !== undefined, "real installed daemon.js carries banner");
-  assert.equal(parsed.protocolMajor, 1);
-  assert.deepEqual(parsed.protocol, { major: 1, minor: 0 });
+  assert.equal(parsed.protocolMajor, 2);
+  assert.deepEqual(parsed.protocol, { major: 2, minor: 0 });
   assert.deepEqual(parsed.capabilities, []);
   assert.equal(parsed.node, DAEMON_NODE_RANGE);
 

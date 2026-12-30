@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { digestReport, renderDigest, apply, inject, doctorCollector, execHostToolSurface, execHostBlockedTools, execHostOuterWorkspaceWarning, parseDistroHomeFromReport, sectionOf as digestSectionOf, SECTIONS, CHECK_CATALOG } from "../lib/wsl-doctor-tool.js";
 import { doctorReport } from "../lib/doctor-report.js";
 import { environmentSnapshot, markConfinedWslEnvironment, mergeEnvironmentReport } from "../lib/environment-watch.js";
+import { markWslPtcRuntimeActive } from "../lib/ptc-wsl-bridge.js";
 
 const DISTRO_UNC = "\\\\wsl.localhost\\ubuntu\\home\\andy\\proj";
 
@@ -372,7 +373,8 @@ await check("the doctor warns that run_code is blocked on a WSL host because PTC
   const result = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
   assert.match(result.report, /\[WARN\] exec-host\.ptc-runtime/u);
   assert.match(result.report, /run_code/u);
-  assert.match(result.report, /PTC programs/u);
+  assert.match(result.report, /PTC programs run inside the distro/u);
+  assert.match(result.report, /ptc-runtime-wsl/u, "the detail names the row that lifts this limitation");
   assert.doesNotMatch(result.report, /\[WARN\] exec-host\.tool-surface/u, "bound bash/run_code are not undeclared-host tools");
 
   const local = {
@@ -389,6 +391,17 @@ await check("the doctor warns that run_code is blocked on a WSL host because PTC
         : name === "tools" ? { getAll: () => [{ name: "run_code", host: "bound" }] } : undefined,
   };
   assert.equal(execHostBlockedTools(ssh, { session: { id: "s1" } }), undefined, "only confined WSL hosts contribute this finding");
+
+  const unmark = markWslPtcRuntimeActive(ctx);
+  try {
+    assert.equal(execHostBlockedTools(ctx, { session: { id: "s1" } }), undefined, "active ptc-runtime-wsl clears exec-host.ptc-runtime");
+    const activeResult = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
+    assert.doesNotMatch(activeResult.report, /\[WARN\] exec-host\.ptc-runtime/u);
+  } finally {
+    unmark();
+  }
+  const restored = await tool.execute({ distro: "ubuntu" }, { agent: { id: "a1", session: { id: "s1" } } });
+  assert.match(restored.report, /\[WARN\] exec-host\.ptc-runtime/u, "disposing ptc-runtime-wsl restores the warning");
 });
 
 await check("the doctor reads a selected WSL host from execHostPolicy.currentHost", async () => {

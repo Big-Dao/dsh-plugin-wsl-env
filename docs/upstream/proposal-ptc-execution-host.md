@@ -1,6 +1,11 @@
 # Proposal: host-aware PTC runtime for execution hosts (`run_code`)
 
 Status: prepared 2026-12-27 against DSH `0.4.0-rc.1`; not posted upstream.
+Superseded on the plugin side (2026-12-30): the `ptc-runtime-wsl` row now runs
+the upstream `NodePtcRuntime` worker inside the distro over a stdio multiplexer
+for the inherited fd 7 channel, so `run_code` no longer needs this upstream
+seam to work on WSL execution hosts — see [EXEC-HOST-TOOLS.md](../EXEC-HOST-TOOLS.md).
+The proposal stays here as the record of the gap it was written for.
 Companion to [proposal-exec-host-wsl.md](proposal-exec-host-wsl.md).
 
 ## English

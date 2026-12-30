@@ -194,6 +194,16 @@
       name: 'dsh-plugin-wsl-env/run-code-guard'
       config:
         remoteWorkspaceStore: ''
+    - id: ptc-runtime-wsl
+      name: 'dsh-plugin-wsl-env/ptc-runtime-wsl'
+      config:
+        enabled: true
+        wslPath: wsl.exe
+        nodePath: node
+        bootstrapNode: true
+        nodeSource: https://nodejs.org/dist
+        ptcBootstrapPath: ''
+        remoteWorkspaceStore: ''
 
 # The GUI file service keeps the shipped `workspace-files` row: its client half
 # is the browser `file` resource provider the Sidebar previews need, and a
@@ -468,17 +478,20 @@
     # handlers resolve the service lazily.
     - id: wsl-session-modes-route
       name: 'dsh-plugin-wsl-env/session-modes-route'
-# Experimental Layer B preset: the 0.4.0-rc.1 standard preset with a Linux bash tool.
+# Experimental Layer B preset: the 0.4.1-alpha.1 ptc preset (Agent Mode) with a Linux bash tool.
 # Opt in only alongside the official exec-host bundle and WSL execution host.
+# Hidden from the top-level mode picker (`availability: hidden`) because WSL
+# workspaces select it automatically instead of exposing it as a global mode.
 # Unlike preset-wsl, this preset contains NO plugin wsl-shell/wsl-fs/doctor
-# rows: host-bound file and bash tools execute through the selected WSL host.
+# rows: host-bound file, bash, and run_code tools execute through the selected WSL host.
 - insert:
     - id: preset-wsl-exec-host
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: wsl-exec-host
-        name: 标准模式（WSL）
-        description: 在 WSL 中运行文件工具与 bash；部分功能仍有限制。
+        name: WSL 环境
+        description: 在 WSL 中运行文件工具、bash 与代码执行；按 WSL 工作区自动启用，部分功能仍有限制。
+        availability: hidden
         order: 2
         plugins:
           - id: persona
@@ -509,6 +522,14 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: wsl-doctor-tool
             name: 'dsh-plugin-wsl-env/wsl-doctor-tool'
+          # Native CUA controls the Windows host GUI and does not declare
+          # `host: 'independent'` upstream; keep it explicitly disabled in
+          # Layer B remote execution-host sessions.
+          - id: tool-cua
+            name: '@deepseek-ai/dsh-tool-cua'
+            disabled: true
+            config:
+              exposedTool: cua
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
@@ -587,6 +608,8 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'
           - id: present
@@ -650,7 +673,7 @@
             disabled: !!js "!ctx.get('profileContext')"
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
-            disabled: true
+            disabled: !!js "!ctx.get('profileContext')"
 
 - insert:
     # ═════════════════════════════════════════════════════════════════════════════
@@ -671,14 +694,15 @@
     # Generated from the shipped standard preset so the embedded plan-mode
     # section and every nested group survive byte-for-byte: this copy is
     # `packages/bundle/web-app/presets/standard.patch.yml` of the
-    # `dsh-v0.4.0-rc.1` source tree — the line the dev pins name — changed
+    # `dsh-v0.4.1-alpha.1` source tree — the line the dev pins name — changed
     # in exactly four ways:
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);
     #   2. `tool-bash` is enabled and `tool-pwsh` disabled outright, where the
-    #      shipped copy derives the choice from `process.platform`;
+    #      shipped copy derives the choice from `process.platform`, and
+    #      `tool-plugin-market` uses the same `profileContext` gate as `ptc`;
     #   3. the identity and display metadata: row `preset-wsl`, preset `wsl`,
-    #      `name`/`description` for the mode selector, `order: 1`;
+    #      `name`/`description`, `availability: hidden`, `order: 3`;
     #   4. this plugin's own rows: `wsl-shell` and `wsl-fs` first, and
     #      `wsl-doctor-tool` after `tool-jobs`.
     # Everything else — the row set, its order, every config and `!!js`
@@ -700,13 +724,14 @@
         # declaration carries its own copy (registry policy: user-authored
         # metadata is never localized — write it in the deployment language).
         #
-        # The name says what it is: 标准模式's capabilities in the distro's
-        # world, not a fifth task mode. The order ties with 标准模式 (order 1);
-        # the registry sorts equal orders by id, and "standard" sorts before
-        # "wsl", so the variant sits directly under the mode it extends.
-        name: 标准模式（WSL 旧版）
+        # Neutral display metadata: `wsl` is an environment variant selected
+        # automatically for legacy WSL workspaces, not a top-level task mode, so
+        # it carries `availability: hidden`. `order: 3` keeps parity with the
+        # shipped `standard` preset checked by `scripts/preset-sync.mjs`.
+        name: WSL 环境（旧版）
         description: 早期 WSL 兼容方式；仅用于未升级或已回滚的旧工作区与旧会话。
-        order: 1
+        availability: hidden
+        order: 3
         plugins:
           - id: wsl-env
             name: cordis:group
@@ -811,6 +836,10 @@
               # because a host-preset agent has no distro to examine.
               - id: wsl-doctor-tool
                 name: 'dsh-plugin-wsl-env/wsl-doctor-tool'
+              - id: tool-cua
+                name: '@deepseek-ai/dsh-tool-cua'
+                config:
+                  exposedTool: cua_run_code
               - id: tool-schedule
                 name: '@deepseek-ai/dsh-tool-schedule'
               - id: skill-filesystem
@@ -908,4 +937,4 @@
                 disabled: !!js "!ctx.get('profileContext')"
               - id: tool-plugin-market
                 name: '@deepseek-ai/dsh-plugin-market/tools'
-                disabled: true
+                disabled: !!js "!ctx.get('profileContext')"

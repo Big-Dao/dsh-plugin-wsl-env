@@ -612,6 +612,7 @@ test("apply registers the standalone Settings page, the dock warnings, the mode 
     "conversation.session.header.utilities",
     "sidebar.session.row.trailing",
     "conversation.hero.workspace.mark",
+    "permission.confirmation.content",
     "shell.overlay",
     "shell.overlay",
     "conversation.chat.turnTail",
@@ -1011,7 +1012,7 @@ test("an unbound exec-host preset explains why it still runs on the host", async
   const tree = banner.current();
   const shown = texts(tree).join("\n");
   assert.match(shown, /Windows 宿主模式/);
-  assert.match(shown, /标准模式（WSL）/);
+  assert.match(shown, /WSL 环境/);
   assert.doesNotMatch(shown, /实验/u);
   assert.match(shown, /无法绑定到这个旧版 WSL 工作区/);
   click(tree, "切换为 WSL 模式");
@@ -2511,9 +2512,9 @@ test("the exec-host refusal points at Add workspace", () => {
   assert.ok(enDenied !== undefined, "the English refusal exists");
   assert.ok(zhDenied !== undefined, "the Chinese refusal exists");
   assert.match(enDenied, /Add workspace/u, "the English refusal names the current Add workspace path");
-  assert.match(enDenied, /Standard mode \(WSL legacy\)/u, "the English refusal keeps the legacy alternative");
+  assert.match(enDenied, /WSL environment \(legacy\)/u, "the English refusal keeps the legacy alternative");
   assert.match(zhDenied, /添加工作区/u, "the Chinese refusal names the current Add workspace path");
-  assert.match(zhDenied, /标准模式（WSL 旧版）/u, "the Chinese refusal keeps the legacy alternative");
+  assert.match(zhDenied, /WSL 环境（旧版）/u, "the Chinese refusal keeps the legacy alternative");
   assert.doesNotMatch(enDenied, /Layer [AB]/u, "the English refusal drops Layer A/B jargon");
   assert.doesNotMatch(zhDenied, /Layer [AB]/u, "the Chinese refusal drops Layer A/B jargon");
   assert.doesNotMatch(enDenied, /Remote WSL/u, "the English refusal does not mention the removed legacy page");
@@ -2841,4 +2842,72 @@ test("mode banner surfaces changeCaptureError when remote change capture failed"
   const shown = texts(banner.current()).join(" ");
   assert.match(shown, /Change summary capture failed for this session \(git timed out\)/u);
   banner.unmount();
+});
+
+test("mode banner shows lockedReload without retry button when reloadRequired is true", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  const harness = accessHarness({ locale: "en", summary: { cwd: placeholder }, preset: "wsl-exec-host" });
+  harness.setModeSnapshot(modeSnapshot({
+    sessions: [modeSession({
+      type: "legacy-wsl-b",
+      workspaceMode: "wsl-b",
+      repair: { needed: true, target: "wsl-b", targetAvailable: true, state: "failed", reloadRequired: true },
+    })],
+  }));
+  const banner = harness.modeBanner();
+  await banner.settle();
+  const shown = texts(banner.current()).join(" ");
+  assert.match(shown, /locked in memory/u);
+  assert.doesNotMatch(shown, /Retry conversion/u);
+  banner.unmount();
+});
+
+test("permission.confirmation.content registers only danger-full-access and renders WSL notices", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  /** @type {(target: "session" | "default", byId: Record<string, { cwd?: string, localPath?: string, retainedBy?: Record<string, number> }>, items: Array<{ workspaceId: string, path: string }>) => Promise<{ view: ReturnType<typeof mountComponent>, permSpecs: Array<{ spec: { name?: string, key?: string }, render: (props: { preset: string, target: "session" | "default", dismiss: () => void }) => { type: unknown, props: Record<string, unknown> } }> }>} */
+  const mountNotice = async (target, byId, items) => {
+    const { module: client, setModeSnapshot } = loadClient();
+    setModeSnapshot(modeSnapshot({ sessions: [], workspaces: [] }));
+    const localeService = {
+      getLocale: () => ({ active: "en", revision: 0 }),
+      subscribe: () => () => {},
+    };
+    const harness = makeCtx({
+      services: {
+        locale: localeService,
+        sessions: { list: { getSnapshot: () => ({ byId }), subscribe: () => () => {} } },
+        workspaces: { list: { getSnapshot: () => ({ phase: "ready", items }), subscribe: () => () => {} } },
+      },
+    });
+    client.apply(harness.ctx);
+    const permSpecs = harness.registrations.filter((entry) => entry.spec?.name === "permission.confirmation.content");
+    assert.equal(permSpecs.length, 1);
+    const first = permSpecs[0];
+    assert.ok(first !== undefined);
+    const el = first.render({ preset: "danger-full-access", target, dismiss: () => {} });
+    const view = mountComponent(el.type, el.props);
+    await view.settle();
+    return { view, permSpecs };
+  };
+
+  const layerB = await mountNotice("session", { s1: { cwd: placeholder, retainedBy: { mainView: 1 } } }, []);
+  assert.equal(layerB.permSpecs[0]?.spec.key, "danger-full-access");
+  assert.match(texts(layerB.view.current()).join(" "), /remote WSL execution host/u);
+  layerB.view.unmount();
+
+  const layerA = await mountNotice("session", { s1: { cwd: WSL, retainedBy: { mainView: 1 } } }, []);
+  assert.match(texts(layerA.view.current()).join(" "), /WSL bwrap confinement and denyReads/u);
+  layerA.view.unmount();
+
+  const winSession = await mountNotice("session", { s1: { cwd: WINDOWS, retainedBy: { mainView: 1 } } }, []);
+  assert.equal(winSession.view.current(), null);
+  winSession.view.unmount();
+
+  const defaultWsl = await mountNotice("default", {}, [{ workspaceId: "ws1", path: WSL }]);
+  assert.match(texts(defaultWsl.view.current()).join(" "), /includes WSL workspaces/u);
+  defaultWsl.view.unmount();
+
+  const defaultWin = await mountNotice("default", {}, [{ workspaceId: "ws1", path: WINDOWS }]);
+  assert.equal(defaultWin.view.current(), null);
+  defaultWin.view.unmount();
 });

@@ -118,6 +118,7 @@ export function createSessionModes(react) {
     if (data === null || data === undefined) return Promise.resolve();
     if (data.autoRepair !== true || data.policyAvailable !== true || data.repairSeam?.state !== "active") return Promise.resolve();
     if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return Promise.resolve();
+    if (entry.repair.reloadRequired === true) return Promise.resolve();
     if (state.repairing.has(sessionId)) return Promise.resolve();
     const repairing = new Set(state.repairing);
     repairing.add(sessionId);
@@ -226,9 +227,10 @@ export function createSessionModes(react) {
       if (snapshot.data?.autoRepair !== true || snapshot.data?.policyAvailable !== true
         || snapshot.data?.repairSeam?.state !== "active") return;
       if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return;
+      if (entry.repair.reloadRequired === true) return;
       attempted.current = true;
       void repair(sessionId);
-    }, [active, sessionId, snapshot.data, entry?.repair?.needed, entry?.repair?.targetAvailable]);
+    }, [active, sessionId, snapshot.data, entry?.repair?.needed, entry?.repair?.targetAvailable, entry?.repair?.reloadRequired]);
     return snapshot;
   };
 

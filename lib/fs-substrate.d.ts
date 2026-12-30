@@ -201,15 +201,18 @@ export declare class AgentSubstrate {
      *
      * @param target - the resolved target.
      * @param content - the full new file content.
-     * @param expected - the write intent.
+     * @param options - creation mode for new files and optional write guard.
      * @param signal - cancels the write.
      * @param policy - the resolved policy this write was fenced with; selects
      *   the confined resident when stage-two routing is wired.
      */
-    writeText(target: ResolvedTarget, content: string, expected: {
-        kind: string;
-        version?: string;
-    } | undefined, signal?: AbortSignal, policy?: {
+    writeText(target: ResolvedTarget, content: string, options: {
+        createMode: number;
+        expected?: {
+            kind: string;
+            version?: string;
+        };
+    }, signal?: AbortSignal, policy?: {
         mode: string;
         workspaceRoot: string;
         sessionId?: string;
@@ -230,15 +233,18 @@ export declare class AgentSubstrate {
      *
      * @param target - the resolved target.
      * @param data - the exact bytes to store.
-     * @param expected - the write intent.
+     * @param options - creation mode for new files and optional write guard.
      * @param signal - cancels the write.
      * @param policy - the resolved policy this write was fenced with; selects
      *   the confined resident when stage-two routing is wired.
      */
-    writeBytes(target: ResolvedTarget, data: Uint8Array, expected: {
-        kind: string;
-        version?: string;
-    } | undefined, signal?: AbortSignal, policy?: {
+    writeBytes(target: ResolvedTarget, data: Uint8Array, options: {
+        createMode: number;
+        expected?: {
+            kind: string;
+            version?: string;
+        };
+    }, signal?: AbortSignal, policy?: {
         mode: string;
         workspaceRoot: string;
         sessionId?: string;

@@ -22,6 +22,7 @@ import { environmentSnapshot } from "./environment-watch.js";
 import { installFacadeMethodStacked, type StackMethod } from "./facade-method-stack.js";
 import { runWithWslLspContext } from "./lsp-confinement.js";
 import { isPosixAbsolute, isWslUnc, posixToUnc } from "./paths.js";
+import { isWslPtcRuntimeActive } from "./ptc-wsl-bridge.js";
 import { distroFromWslHandle } from "./remote-terminal.js";
 import { mapRemoteWorkspaceLocalPathSync, RemoteWorkspaceMarkerError, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
 import {
@@ -269,12 +270,21 @@ function denialReason(toolName: string, value: string, detail?: string): string 
   return `${toolName} is disabled for remote WSL workspace ${JSON.stringify(value)}${detail === undefined ? "" : `: ${detail}`} because it still runs on the Windows Host; use Layer A or individual host-bound tools for this workspace.`;
 }
 
+/** Options controlling WSL-specific allowances in {@link remoteRunCodeDenial}. */
+export interface RemoteRunCodeDenialOptions {
+  /** True only when `ptc-runtime-wsl` is active in this composition root. */
+  readonly wslPtcActive?: boolean;
+  /** Optional host-handle predicate; defaults to `/^wsl-/iu`. */
+  readonly isWslHost?: (hostId: string) => boolean;
+}
+
 /**
  * @param config - remote workspace store path.
  * @param toolName - model tool being invoked.
  * @param cwd - session working directory.
  * @param host - the selected execution host's binding, when one is active.
  * @param localPath - the workingDirectory service's current local path, when different from the header.
+ * @param options - optional WSL PTC runtime status.
  * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
 export function remoteRunCodeDenial(
@@ -283,15 +293,26 @@ export function remoteRunCodeDenial(
   cwd: string,
   host?: RemoteWorkingDirectoryHost,
   localPath?: string,
+  options?: RemoteRunCodeDenialOptions,
 ): string | undefined {
   const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
   const localOnly = isRemoteLocalOnlyTool(toolName);
   if (!localOnly) return undefined;
+  const allowWslPtc = toolName === "run_code" && options?.wslPtcActive === true;
+  const isWslHost = (hostId: string): boolean => options?.isWslHost !== undefined
+    ? options.isWslHost(hostId)
+    : /^wsl-/iu.test(hostId);
+  const explicitHostId = typeof host?.id === "string" && host.id.length > 0 ? host.id : undefined;
   for (const candidate of [cwd, localPath]) {
     if (typeof candidate !== "string" || candidate.length === 0) continue;
     try {
       const mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
-      if (mapped !== undefined) return denialReason(toolName, candidate);
+      if (mapped !== undefined) {
+        if (allowWslPtc && isWslHost(mapped.host) && (explicitHostId === undefined || isWslHost(explicitHostId))) {
+          return undefined;
+        }
+        return denialReason(toolName, candidate);
+      }
     } catch (error) {
       if (isMarkerError(error)) {
         // Fail closed: a placeholder whose marker cannot be read could be a
@@ -304,9 +325,15 @@ export function remoteRunCodeDenial(
   }
   if (host !== undefined && host !== null) {
     const target = typeof host.cwd === "string" ? host.cwd : cwd;
-    if (typeof host.id === "string" && /^wsl-/iu.test(host.id)) return denialReason(toolName, target, `execution host ${host.id}`);
+    if (explicitHostId !== undefined && isWslHost(explicitHostId)) {
+      if (allowWslPtc) return undefined;
+      return denialReason(toolName, target, `execution host ${explicitHostId}`);
+    }
+    if (explicitHostId !== undefined && /^wsl-/iu.test(explicitHostId)) {
+      return denialReason(toolName, target, `execution host ${explicitHostId}`);
+    }
     if (typeof host.cwd === "string" && (isPosixAbsolute(host.cwd) || isWslUnc(host.cwd))) {
-      return denialReason(toolName, host.cwd, host.id === undefined ? undefined : `execution host ${host.id}`);
+      return denialReason(toolName, host.cwd, explicitHostId === undefined ? undefined : `execution host ${explicitHostId}`);
     }
   }
   return undefined;
@@ -968,7 +995,10 @@ export function apply(ctx: Context, config: RunCodeGuardConfig): void {
       }
       return next();
     }
-    const reason = remoteRunCodeDenial(config, toolName, cwd, host, localPath);
+    const reason = remoteRunCodeDenial(config, toolName, cwd, host, localPath, {
+      wslPtcActive: isWslPtcRuntimeActive(ctx),
+      isWslHost: (hostId) => isWslHostHandle(ctx, config, hostId, cwd, localPath),
+    });
     if (reason !== undefined) return { kind: "deny" as const, reason };
     return next();
   });

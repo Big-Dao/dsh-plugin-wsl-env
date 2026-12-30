@@ -438,7 +438,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.0-rc.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+- 当前 pin 为 `0.4.1-alpha.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `exec-host-policy` 路由；插件只补充 WSL provider、占位路由，不再自带这些
@@ -512,9 +512,15 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   seam，因此模式菜单仍会显示其他预设；插件客户端会把占位工作区的创建/选择重定向
   到 Layer B preset（WSL UNC 上显式选 Layer B preset 会被拒绝）。要把不适用选项
   从菜单隐藏，需要上游选择器提供过滤 seam。
-- **已在 DSH `0.4.0-rc.1` 上接通的 Layer B 能力**：
+- **已在 DSH `0.4.1-alpha.1` 上接通的 Layer B 能力**：
   - 后台命令与任务管理（`bash run_in_background` + `tool-jobs`）、子代理执行主机
-    继承（`subagent` / `subagent_fork`）由上游 `0.4.0-rc.1` 原生支持；
+    继承（`subagent` / `subagent_fork`）由上游 `0.4.1-alpha.1` 原生支持；
+  - 侧栏 Office 文档预览（`remote:officeKit.render`）与原生 Office 帧转发预览
+    （`remote:officePreview.open`）均支持可选 `hostId` 与绝对 `path` 并经
+    `workspaceFiles` 读取字节；`client/remote-workspace-display.js` 可选包装两者
+    （含延迟挂载）以映射占位路径并保留 `hostId`、视图身份、流式帧与 `Blob` 原样透传；
+  - `tool-cua`（`@deepseek-ai/dsh-tool-cua`）在 Layer A `preset-wsl` 中保持与上游
+    `standard` 一致开启，在 Layer B `preset-wsl-exec-host` 中显式 `disabled: true`；
   - `wsl_doctor` 已声明 `host: "independent"` 并随 `preset-wsl-exec-host` 挂载；
   - `enter_worktree`、`exit_worktree` 与 `ctx.worktrees` 通过 `run-code-guard` 在 WSL 执行主机上
     桥接至插件侧 WSL worktree 桥：Git 经 exec-host daemon 在发行版内运行，worktree 池固定在当前
@@ -566,8 +572,18 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
     占位工作区（从 `localPath` 取回占位路径）。自 `0.4.0-alpha.2` 起，Layer B 通过
     显式 `hostId` 原生预览 POSIX 链接，`windows-paths` 仅对 Layer A 注入映射盘提示并
     在远端会话跳过预览条拉取与渲染。
-- **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：`run_code`（PTC 本地
-  Windows TS VM）与 `load_workspace_dependencies`（Windows 宿主载荷）。
+- **`run_code` 经 `ptc-runtime-wsl` 在发行版内运行**：该行包装根 `ptcRuntime`，在目标发行版内
+  启动上游 Node PTC worker（使用发行版自带的 Node；worker 包与启动器按内容寻址部署到
+  `~/.cache/dsh-wsl/ptc`），在 Layer A 与 Layer B 上均受会话策略的 `bwrap` profile 约束；
+  `environment-wsl-config` 保持沙箱开启时，Layer B 的 `danger-full-access` 调用仍在守护进程
+  外层 profile 内运行，且只要某个可写授权覆盖 `$HOME/.cache/dsh-wsl`，该目录就会被重新
+  绑定为只读。限制：受限模式需要可用的 `bwrap`（缺失时与其他受限路径一样 fail-closed）；
+  发行版需要 Node（托管引导可以代为安装）；上游 worker 包无法解析时该行保持未激活，
+  `run_code` 继续被拒绝。隔离与其他 WSL `bwrap` profile 一样上报
+  `enforcement: "partial"`——WSL 到 Windows 的 interop 不在其内。
+- **仍受上游边界约束、按安全策略 fail-closed 拒绝的能力**：
+  `load_workspace_dependencies`（Windows 宿主载荷），以及 `ptc-runtime-wsl` 未挂载或
+  其 worker 包无法解析时的 `run_code`。
   多发行版/架构真机矩阵仍在补齐中。
 - **未声明 `ToolDefinition.host` 的第三方插件工具会在策略前被上游拒为 `HOST_UNSUPPORTED`**：
   `dsh-plugin-wsl-env` 不会自动提升第三方工具为 `host: "independent"`，也不会全局改写
@@ -617,3 +633,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   与镜像源提示；重试 `POST` 等待该次共享准备完成后返回最新 `remoteWorkspaces` 快照
   （下载进度期间可点面板「刷新」重读列表查看已下载 MB），共享准备任务本身不受客户端
   断开影响而继续运行；`electronSource` 镜像修改仍需手动编辑 `cordis.patch.yml` 并重启 DSH。
+
+- **0.4.1 权限 `Auto` 模式与 WSL 预设可见性：** DSH `0.4.1-alpha.1` 的 `Auto`
+  权限模式构建在 `danger-full-access + ask` 之上，在 WSL 会话中会与
+  `danger-full-access` 一样绕过 `bwrap` 限制与 `denyReads` 路径隐藏（且 Windows
+  互操作本就在 Linux `bwrap` 边界之外）。本插件仅在
+  `permission.confirmation.content` 插槽的 `key: "danger-full-access"` 上注册
+  WSL 边界提示，因为上游 `auto-review` 已在 priority `0` 占用 `key: "auto"`，而
+  `ui-slots` 会拒绝同一键控插槽上重复的 `(key, priority)` 注册。两个随包 WSL 预设
+  （`wsl-exec-host` 与 `wsl`）均声明 `availability: hidden` 并使用中性环境名称，
+  由 WSL 工作区自动选用而不作为顶层任务模式暴露；`chat` 与 `minimal` 作为非工作区
+  模式保持原样不干预。

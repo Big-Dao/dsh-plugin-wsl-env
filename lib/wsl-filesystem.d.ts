@@ -10,7 +10,7 @@ import type { SessionRuntimeEntry } from "./session-runtime.js";
 import { type DenyMasks } from "./deny-reads.js";
 import { type SocketIsolation } from "./socket-isolation.js";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsDeleteOutcome, FsDirEntry, FsEditOutcome, FsEditRequest, FsInfo, FsMoveOutcome, FsPathInfo, FsTarget, FsVersion, FsWriteBytesOutcome, FsWriteOptions, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { SandboxExecutionPolicy, SandboxMode } from "@deepseek-ai/dsh-sandbox";
 import { ProviderRuntimeBook, SessionEndWatch } from "./provider-common.js";
 type PatchHunks = Parameters<FileSystem["patchText"]>[1];
@@ -909,17 +909,17 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @throws {FsError} with `FS_IO_ERROR` when the target lies inside a host `.asar`.
      */
     private rejectHostAsarMutation;
-    writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
+    writeText(target: FsTarget, content: string, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>;
     /**
      * Fence the byte write by the per-call policy, then publish through the
-     * substrate. The fence and the forwarded guard are the ones `writeText`
+     * substrate. The fence and the forwarded options are the ones `writeText`
      * uses; the bytes are stored verbatim — no decoding, no diff basis, no
      * line-ending normalization — so a consumer materializes content it already
      * holds inside this execution world.
      *
      * @param target - the resolved target.
      * @param data - the exact bytes to store.
-     * @param expected - the write intent.
+     * @param options - creation mode and optional write guard.
      * @param signal - optional cancellation.
      * @param sandboxPolicy - the per-call mode and workspace root; omit for the
      *   deployment policy.
@@ -927,7 +927,7 @@ export declare class WslFileSystem extends LocalFileSystem {
      * @throws {FsError} with `FS_READ_DENIED` when, under `workspace-write`, the
      *   target lies under a `denyReads` entry.
      */
-    writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>;
+    writeBytes(target: FsTarget, data: Uint8Array, options: FsWriteOptions, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>;
     /**
      * Fence the edit by the same policy, keeping the guard's observable
      * behaviour.

@@ -163,6 +163,7 @@ else
     printf 'ERR||startup|%s\n' "$(printf '%s' "cannot create the agent run directory under $AGENT_RUN_ROOT" | base64 | tr -d '\n')"
     exit 1
   }
+  chmod 700 -- "$TMPDIR_AGENT" 2>/dev/null || :
 fi
 OUT_FILE="$TMPDIR_AGENT/out"
 ERR_FILE="$TMPDIR_AGENT/err"
@@ -171,6 +172,10 @@ ERR_FILE="$TMPDIR_AGENT/err"
 # dsh-fs line), so a coreutils diagnostic written there used to truncate and
 # overwrite the structured failure another part of the same op had written.
 FS_ERR_FILE="$TMPDIR_AGENT/fs.err"
+: >"$FS_ERR_FILE" 2>/dev/null || :
+chmod 600 -- "$FS_ERR_FILE" 2>/dev/null || :
+: >"$TMPDIR_AGENT/activity" 2>/dev/null || :
+chmod 600 -- "$TMPDIR_AGENT/activity" 2>/dev/null || :
 # The staging path rides a file, not a variable: FS handlers run in a forked
 # subshell, whose assignments never reach this shell's EXIT trap.
 if [ "$AGENT_FS_WORKER" = 0 ]; then
@@ -542,7 +547,9 @@ run_capture() {
     if [ -n "$SETSID" ]; then
       # One argument per line: a write's content can exceed argv's limit, and
       # the job file keeps the worker re-exec free of the payload size.
+      rm -f -- "$TMPDIR_AGENT/worker.args"
       : >"$TMPDIR_AGENT/worker.args"
+      chmod 600 -- "$TMPDIR_AGENT/worker.args" 2>/dev/null || :
       for worker_arg in "$@"; do
         printf '%s\n' "$worker_arg" >>"$TMPDIR_AGENT/worker.args"
       done
@@ -986,7 +993,7 @@ fs_write() {
   # content STILL base64. Mirrors fsio's POSIX publication: a private 0700
   # sibling staging dir, a 0600 temp, fsync, chmod, then an atomic rename — or
   # a hard link that refuses to replace for guarded creates.
-  local path mode publish expected dir base staging tmp u err version
+  local path mode publish expected dir base staging tmp u err version create_oct mask final_mode
   if b64dec_strict "$1"; then path=$DEC; else fs_fail protocol "malformed base64 path"; fi
   if b64dec_strict "$2"; then mode=$DEC; else fs_fail protocol "malformed base64 mode"; fi
   if b64dec_strict "$3"; then publish=$DEC; else fs_fail protocol "malformed base64 publish"; fi
@@ -994,8 +1001,28 @@ fs_write() {
   dir=$(dirname -- "$path")
   base=$(basename -- "$path")
   [ -n "$base" ] && [ "$base" != "/" ] || fs_fail notfound "empty file name"
-  if [ "$mode" != "-" ] && ! valid_mode "$mode"; then
-    fs_fail io "cannot write \"$path\": invalid mode \"$mode\""
+  final_mode=""
+  if [ "$mode" != "-" ]; then
+    case $mode in
+      c*)
+        create_oct=${mode#c}
+        case $create_oct in
+          [0-7][0-7][0-7]|0[0-7][0-7][0-7]) ;;
+          *) fs_fail io "cannot write \"$path\": invalid mode \"$mode\"" ;;
+        esac
+        mask=$(umask)
+        case $mask in
+          *[!0-7]*|"") mask=077 ;;
+        esac
+        final_mode=$(printf '%03o' $(( 0$create_oct & ~0$mask & 0777 )))
+        ;;
+      *)
+        if ! valid_mode "$mode"; then
+          fs_fail io "cannot write \"$path\": invalid mode \"$mode\""
+        fi
+        final_mode=$mode
+        ;;
+    esac
   fi
   # Leftover staging dirs from a KILLed write (a KILL cannot be trapped) would
   # sit in the target's directory forever and show up in listings. The creating
@@ -1030,6 +1057,7 @@ fs_write() {
     drop_staging
     fs_fail io "cannot stage content"
   }
+  chmod 600 -- "$tmp" 2>/dev/null || :
   # Decode straight to the file: the base64 text is the one form that crosses
   # a shell variable without a NUL-byte or quoting hazard.
   printf '%s' "$5" | base64 -d >"$tmp" 2>/dev/null || {
@@ -1038,8 +1066,8 @@ fs_write() {
   }
   chmod 600 -- "$tmp"
   sync -f -- "$tmp" 2>/dev/null || :
-  if [ "$mode" != "-" ]; then
-    chmod "$mode" -- "$tmp" 2>"$FS_ERR_FILE" || {
+  if [ -n "$final_mode" ]; then
+    chmod "$final_mode" -- "$tmp" 2>"$FS_ERR_FILE" || {
       err=$(cat "$FS_ERR_FILE")
       drop_staging
       fs_fail io "$err"

@@ -138,6 +138,8 @@ interface PendingRequest {
   finalAnswerGraceMs: number;
   /** Whether the abort in progress is the execution layer's own stop; asked at abort time. */
   ownAbort: (() => boolean) | null;
+  /** Whether the abort in progress is this layer's own timeout timer; falls back to reason check when omitted. */
+  isTimeout: (() => boolean) | null;
   /** The bounded wait of a deferred abort, so an answer or a teardown can drop it. */
   finalTimer: NodeJS.Timeout | null;
 }
@@ -165,6 +167,8 @@ interface TrackRequest {
   finalAnswerGraceMs?: number;
   /** Whether the abort in progress is the execution layer's own stop. */
   ownAbort?: () => boolean;
+  /** Whether the abort in progress is this layer's own timeout timer. */
+  isTimeout?: () => boolean;
 }
 
 /** Per-kind request metrics. */
@@ -1600,7 +1604,7 @@ export class WslAgent {
    * @param kind - the metric bucket, with the caller's default resolved.
    * @returns the entry, not yet registered.
    */
-  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck, touchIdle = true, finalAnswerGraceMs = 0, ownAbort }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
+  private newPendingRequest({ id, lines, resolve, reject, timeoutMs, signal, onAck, touchIdle = true, finalAnswerGraceMs = 0, ownAbort, isTimeout }: TrackRequest, kind: "fs" | "exec"): PendingRequest {
     const pending: PendingRequest = {
       id,
       seq: Number(id.slice(1)),
@@ -1629,6 +1633,7 @@ export class WslAgent {
       touchIdle,
       finalAnswerGraceMs,
       ownAbort: ownAbort ?? null,
+      isTimeout: isTimeout ?? null,
       finalTimer: null,
       onAck: onAck ?? null,
       armWatchdog:
@@ -1682,7 +1687,7 @@ export class WslAgent {
       // that command, and a USR1 delivered after it settled would hit the
       // request that took its place (observed as an exit-138 "completed").
       const reason = pending.signal?.reason instanceof Error ? pending.signal.reason : new Error("aborted");
-      const timedOut = reason.message === BASH_TIMEOUT_REASON;
+      const timedOut = pending.isTimeout !== null ? pending.isTimeout() : reason.message === BASH_TIMEOUT_REASON;
       // A request the EXECUTION LAYER stopped — its own timeout, its
       // `kill()` — has output worth keeping, and the agent's final answer
       // carries it: by then the command is dead and its whole capture rode
@@ -1800,7 +1805,7 @@ export class WslAgent {
    * @returns the settled result.
    * @throws {AgentUnavailableError} when the agent is out for this process.
    */
-  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck, touchIdle = true, finalAnswerGraceMs, ownAbort }: {
+  async exec({ cwd, argv, timeoutMs = 0, maxOutputBytes = 0, env, stdin, signal, onAck, touchIdle = true, finalAnswerGraceMs, ownAbort, isTimeout }: {
     /** Linux path to run in. */
     cwd: string,
     /** The argv, already bwrap-wrapped when the caller confines. */
@@ -1852,6 +1857,11 @@ export class WslAgent {
      * caller's cancellation and rejects at once, whatever the grace says.
      */
     ownAbort?: () => boolean,
+    /**
+     * Asked at abort time whether the stop came from this layer's own timeout
+     * timer rather than a caller abort that happens to carry `BASH_TIMEOUT`.
+     */
+    isTimeout?: () => boolean,
   }): Promise<{ exitCode: number, stdout: Buffer, stderr: Buffer, truncated: { stdout: boolean, stderr: boolean } }> {
     const assignments = Object.entries(env ?? {}).map(([key, value]) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0")) {
@@ -1870,7 +1880,7 @@ export class WslAgent {
     const requestArgv = assignments.length > 0 ? ["env", "--", ...assignments, ...commandArgv] : commandArgv;
     const lines = encodeExecFrame({ id, cwd, argv: requestArgv, timeoutMs, maxOutputBytes, stdin });
     return new Promise((resolve, reject) => {
-      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort });
+      this.track({ id, kind: "exec", lines, resolve, reject, timeoutMs, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort, isTimeout });
     });
   }
 

@@ -15,7 +15,7 @@
 
 import type { WorkspaceMigrationEntryState } from "./workspace-migration-state.js";
 import { isWslUnc } from "./paths.js";
-import { isWindowsAccessWorkspace } from "./preset-choice.js";
+import { isNonWorkspacePreset, isWindowsAccessWorkspace } from "./preset-choice.js";
 
 export const WSL_EXEC_HOST_PRESET = "wsl-exec-host";
 
@@ -33,6 +33,7 @@ export interface ModeAccessPolicy {
   readonly wslPresetId: string;
   readonly wslExecHostPresetId: string;
   readonly hostPresetId?: string;
+  readonly hostPresetIds?: readonly string[];
 }
 
 export interface SessionModeDecision {
@@ -79,7 +80,12 @@ function modeOfPreset(preset: string | undefined, access: ModeAccessPolicy): Cur
   if (preset === undefined || preset === "") return "unknown";
   if (preset === access.wslPresetId) return "wsl-a";
   if (preset === access.wslExecHostPresetId) return "wsl-b";
+  if (isNonWorkspacePreset(preset)) return "other";
   if (access.hostPresetId !== undefined && preset === access.hostPresetId) return "host";
+  if (access.hostPresetIds?.includes(preset)) return "host";
+  if (access.hostPresetIds === undefined && access.hostPresetId === "ptc" && (preset === "standard" || preset === "cordis")) {
+    return "host";
+  }
   return "other";
 }
 

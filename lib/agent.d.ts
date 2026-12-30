@@ -132,6 +132,8 @@ interface PendingRequest {
     finalAnswerGraceMs: number;
     /** Whether the abort in progress is the execution layer's own stop; asked at abort time. */
     ownAbort: (() => boolean) | null;
+    /** Whether the abort in progress is this layer's own timeout timer; falls back to reason check when omitted. */
+    isTimeout: (() => boolean) | null;
     /** The bounded wait of a deferred abort, so an answer or a teardown can drop it. */
     finalTimer: NodeJS.Timeout | null;
 }
@@ -769,7 +771,7 @@ export declare class WslAgent {
      * @returns the settled result.
      * @throws {AgentUnavailableError} when the agent is out for this process.
      */
-    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort }: {
+    exec({ cwd, argv, timeoutMs, maxOutputBytes, env, stdin, signal, onAck, touchIdle, finalAnswerGraceMs, ownAbort, isTimeout }: {
         /** Linux path to run in. */
         cwd: string;
         /** The argv, already bwrap-wrapped when the caller confines. */
@@ -821,6 +823,11 @@ export declare class WslAgent {
          * caller's cancellation and rejects at once, whatever the grace says.
          */
         ownAbort?: () => boolean;
+        /**
+         * Asked at abort time whether the stop came from this layer's own timeout
+         * timer rather than a caller abort that happens to carry `BASH_TIMEOUT`.
+         */
+        isTimeout?: () => boolean;
     }): Promise<{
         exitCode: number;
         stdout: Buffer;

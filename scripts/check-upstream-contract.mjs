@@ -73,7 +73,7 @@ import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-in
 import ts from "typescript";
 import { barePackageName } from "./peer-graph.mjs";
 import { compareVersions } from "./doctor.mjs";
-import { parityDiffs, parsePatch, pinnedLine } from "./preset-sync.mjs";
+import { expectedSlots, parityDiffs, parsePatch, pinnedLine, presetOf, ptcSnapshotPath, slotDiffs } from "./preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLIENT_DIR = join(ROOT, "client");
@@ -205,6 +205,24 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.4.0-alpha.2/transcript-width-variables",
   "v0.4.0-alpha.2/workspace-session-stop-session-ids",
   "v0.4.0-alpha.3/llm-type-map-declarations",
+  "v0.4.0-rc.2/new-text-file-permissions",
+  "v0.4.1-alpha.1/agent-preset-select",
+  "v0.4.1-alpha.1/auto-review-response-review",
+  "v0.4.1-alpha.1/browser-binary-results",
+  "v0.4.1-alpha.1/cordis-bail-result",
+  "v0.4.1-alpha.1/cordis-fiber-error",
+  "v0.4.1-alpha.1/cordis-fiber-liveness",
+  "v0.4.1-alpha.1/cordis-fiber-signal",
+  "v0.4.1-alpha.1/cua-preset-tools",
+  "v0.4.1-alpha.1/deepseek-credential-sources",
+  "v0.4.1-alpha.1/file-creation-mode",
+  "v0.4.1-alpha.1/inbox-admitting-projection",
+  "v0.4.1-alpha.1/local-shell-providers",
+  "v0.4.1-alpha.1/pi-ai-1-12-model-catalog",
+  "v0.4.1-alpha.1/schedule-cleanup",
+  "v0.4.1-alpha.1/session-modes",
+  "v0.4.1-alpha.1/sidebar-text-preview",
+  "v0.4.1-alpha.1/workspace-installation-directory",
 ]);
 
 /** @typedef {Record<string, unknown>} Row */
@@ -474,7 +492,7 @@ function exportedDeclarationNames(sourceFile) {
 
 /**
  * Whether a variable initializer is exactly
- * `LocalBashExecutor.prototype.spawnSpec`.
+ * `LocalShellExecutor.prototype.spawnSpec`.
  *
  * @param {ts.Expression} expression - initializer expression.
  * @returns {boolean} true on the expected prototype member access.
@@ -485,15 +503,29 @@ function isInheritedSpawnSpecExpression(expression) {
   const prototype = unwrapExpression(unwrapped.expression);
   if (!ts.isPropertyAccessExpression(prototype) || !ts.isIdentifier(prototype.name) || prototype.name.text !== "prototype") return false;
   const base = prototype.expression;
-  return ts.isIdentifier(base) && base.text === "LocalBashExecutor";
+  return ts.isIdentifier(base) && base.text === "LocalShellExecutor";
+}
+
+/**
+ * Whether a class declaration directly extends the named base class.
+ *
+ * @param {ts.ClassDeclaration} classDeclaration - class node to inspect.
+ * @param {string} baseName - expected superclass identifier.
+ * @returns {boolean} true when `extends <baseName>` is present.
+ */
+function extendsClassNamed(classDeclaration, baseName) {
+  return (classDeclaration.heritageClauses ?? []).some(
+    (clause) => clause.token === ts.SyntaxKind.ExtendsKeyword
+      && clause.types.some((type) => ts.isIdentifier(type.expression) && type.expression.text === baseName),
+  );
 }
 
 /**
  * Audit the private `spawnSpec` seam this plugin subclasses and overrides.
  *
- * The upstream member is TypeScript-private and unexported, so the only
- * durable contract is its source shape plus the arity of this plugin's
- * type-level bridge. A signature change, an access-modifier change, or a
+ * Since DSH 0.4.1-alpha.1 `LocalBashExecutor` extends `LocalShellExecutor`,
+ * which owns the private 3-arg `spawnSpec(spec, argv, signal)` seam. A
+ * signature change, an access-modifier change, a changed superclass, or a
  * generated artifact that no longer binds the inherited implementation would
  * otherwise surface as a silent `lib/` mismatch at runtime.
  *
@@ -504,27 +536,42 @@ function isInheritedSpawnSpecExpression(expression) {
 export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
   /** @type {string[]} */
   const errors = [];
-  const upstreamPath = join(upstreamDir, "packages", "shell", "bash-local", "src", "index.ts");
+  const bashLocalPath = join(upstreamDir, "packages", "shell", "bash-local", "src", "index.ts");
+  if (!existsSync(bashLocalPath)) {
+    errors.push(`missing upstream bash-local source at ${bashLocalPath}; see ${SPAWN_SEAM_DOC}`);
+    return { errors, upstreamArity: undefined, pluginArity: undefined };
+  }
+  const bashLocalSource = parseSourceFile(bashLocalPath, readFileSync(bashLocalPath, "utf8"));
+  const bashClass = findExportedClass(bashLocalSource, "LocalBashExecutor");
+  if (bashClass === undefined) {
+    errors.push(`upstream LocalBashExecutor class not found in ${bashLocalPath}; see ${SPAWN_SEAM_DOC}`);
+    return { errors, upstreamArity: undefined, pluginArity: undefined };
+  }
+  if (!extendsClassNamed(bashClass, "LocalShellExecutor")) {
+    errors.push(`upstream LocalBashExecutor no longer extends LocalShellExecutor in ${bashLocalPath}; see ${SPAWN_SEAM_DOC}`);
+  }
+
+  const upstreamPath = join(upstreamDir, "packages", "shell", "shell-local", "src", "index.ts");
   if (!existsSync(upstreamPath)) {
-    errors.push(`missing upstream bash-local source at ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
+    errors.push(`missing upstream shell-local source at ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
   const upstreamText = readFileSync(upstreamPath, "utf8");
   const upstreamSource = parseSourceFile(upstreamPath, upstreamText);
-  const classDeclaration = findExportedClass(upstreamSource, "LocalBashExecutor");
+  const classDeclaration = findExportedClass(upstreamSource, "LocalShellExecutor");
   if (classDeclaration === undefined) {
-    errors.push(`upstream LocalBashExecutor class not found in ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
+    errors.push(`upstream LocalShellExecutor class not found in ${upstreamPath}; see ${SPAWN_SEAM_DOC}`);
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
   const declaration = findMethodDeclaration(classDeclaration, "spawnSpec");
   if (declaration === undefined) {
-    errors.push(`upstream LocalBashExecutor.spawnSpec declaration not found; see ${SPAWN_SEAM_DOC}`);
+    errors.push(`upstream LocalShellExecutor.spawnSpec declaration not found; see ${SPAWN_SEAM_DOC}`);
     return { errors, upstreamArity: undefined, pluginArity: undefined };
   }
   const modifier = accessModifierOf(declaration);
   if (modifier !== "private") {
     errors.push(
-      `upstream LocalBashExecutor.spawnSpec is declared ${modifier ?? "without an access modifier"} instead of private; ` +
+      `upstream LocalShellExecutor.spawnSpec is declared ${modifier ?? "without an access modifier"} instead of private; ` +
         `this plugin's override relies on the private seam — see ${SPAWN_SEAM_DOC}`,
     );
   }
@@ -532,7 +579,7 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
     ? declaration.parameters.length
     : undefined;
   if (upstreamArity === undefined) {
-    errors.push(`upstream LocalBashExecutor.spawnSpec parameter list is unbalanced; see ${SPAWN_SEAM_DOC}`);
+    errors.push(`upstream LocalShellExecutor.spawnSpec parameter list is unbalanced; see ${SPAWN_SEAM_DOC}`);
   }
 
   const pluginSourcePath = join(pluginRoot, "src", "wsl-shell.ts");
@@ -558,7 +605,7 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
   }
   if (upstreamArity !== undefined && pluginArity !== undefined && upstreamArity !== pluginArity) {
     errors.push(
-      `upstream LocalBashExecutor.spawnSpec takes ${upstreamArity} parameter(s) but SpawnSeamExecutor declares ${pluginArity}; ` +
+      `upstream LocalShellExecutor.spawnSpec takes ${upstreamArity} parameter(s) but SpawnSeamExecutor declares ${pluginArity}; ` +
         `update the bridge — see ${SPAWN_SEAM_DOC}`,
     );
   }
@@ -586,7 +633,7 @@ export function auditSpawnSeam(upstreamDir, pluginRoot = ROOT) {
     });
     if (!inheritedBindingFound) {
       errors.push(
-        `built artifact ${artifactPath} does not bind inheritedSpawnSpec from LocalBashExecutor.prototype.spawnSpec; ` +
+        `built artifact ${artifactPath} does not bind inheritedSpawnSpec from LocalShellExecutor.prototype.spawnSpec; ` +
           `run pnpm run build and inspect the override — see ${SPAWN_SEAM_DOC}`,
       );
     }
@@ -1660,7 +1707,345 @@ export function auditWorkspaceFilesContract(upstreamDir) {
 }
 
 /**
- * Run all fifteen upstream contract checks against `upstreamDir`.
+ * Audit 16 — required `FsWriteOptions` on `writeText` and `writeBytes` (0.4.1-alpha.1+).
+ *
+ * `src/fs-substrate.ts`, `src/wsl-filesystem.ts`, and `src/fs-routing.ts`
+ * enforce required `options: FsWriteOptions` carrying `createMode` (`0o000`–`0o777`).
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], methods: string[] }} the verdict and matching methods.
+ */
+export function auditFsWriteOptionsContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const methods = [];
+  const relative = "packages/fs/fs/src/index.ts";
+  const text = readUpstream(upstreamDir, errors, "auditFsWriteOptionsContract", relative);
+  if (text === undefined) return { errors, methods };
+  if (!/export\s+\{[^}]*\bFsWriteOptions\b[^}]*\}\s+from\s+'\.\/write-options\.ts'/u.test(text)) {
+    errors.push(`${relative}: FsWriteOptions is no longer re-exported from ./write-options.ts; align src/fs-substrate.ts`);
+  }
+  for (const method of ["writeText", "writeBytes"]) {
+    const pattern = new RegExp(`\\b${method}\\s*\\([^)]*\\boptions:\\s*FsWriteOptions\\b`, "u");
+    if (pattern.test(text)) methods.push(method);
+    else {
+      errors.push(`${relative}: ${method} no longer declares required options: FsWriteOptions; align src/fs-substrate.ts`);
+    }
+  }
+  return { errors, methods };
+}
+
+/**
+ * Audit 17 — `AgentPresetRegistry.select` replacing `recompose` (0.4.1-alpha.1+).
+ *
+ * `src/session-modes.ts` repairs idle sessions through `agentPresets.select(agent, id)`
+ * and relies on `select` appending `agent-preset/selected` itself and throwing
+ * `agent-preset/locked` once a session has started.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasSelect: boolean }} the verdict.
+ */
+export function auditAgentPresetSelectContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const relative = "packages/preset/agent-preset-registry/src/index.ts";
+  const text = readUpstream(upstreamDir, errors, "auditAgentPresetSelectContract", relative);
+  if (text === undefined) return { errors, hasSelect: false };
+  const hasSelect = /@Remote\('select'\)\s+async\s+select\s*\(\s*agent:\s*Agent,\s*agentPreset:\s*string\s*\):\s*Promise<string>/u.test(text);
+  if (!hasSelect) {
+    errors.push(`${relative}: @Remote('select') async select(agent: Agent, agentPreset: string): Promise<string> changed; align src/session-modes.ts`);
+  }
+  if (/\brecompose\s*\(/u.test(text)) {
+    errors.push(`${relative}: unexpected recompose( method reappeared alongside or in place of select; recheck src/session-modes.ts`);
+  }
+  return { errors, hasSelect };
+}
+
+/**
+ * Audit 18 — `OfficeKit.render` taking `location: WorkspaceLocation` (0.4.1-alpha.1+).
+ *
+ * `client/remote-workspace-display.js` optionally wraps `remote:officeKit.render`
+ * so placeholder display paths map back to Host coordinates while preserving
+ * `hostId` remote locations and `Blob` bytes.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasRender: boolean }} the verdict.
+ */
+export function auditOfficeKitRenderContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const relative = "packages/document/office-kit/src/index.ts";
+  const text = readUpstream(upstreamDir, errors, "auditOfficeKitRenderContract", relative);
+  if (text === undefined) return { errors, hasRender: false };
+  const hasRender = /@Remote\s+async\s+render\s*\([^)]*location:\s*WorkspaceLocation\b/u.test(text);
+  if (!hasRender) {
+    errors.push(`${relative}: @Remote async render no longer accepts location: WorkspaceLocation; align client/remote-workspace-display.js`);
+  }
+  return { errors, hasRender };
+}
+
+/**
+ * Audit 19 — `OfficePreview.open` taking `request: OfficeOpenRequest` (0.4.1-alpha.1+).
+ *
+ * `client/remote-workspace-display.js` optionally wraps `remote:officePreview.open`
+ * so placeholder display paths map back to Host coordinates while preserving
+ * `hostId`, view identity fields, and streamed progress frames.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasOpen: boolean }} the verdict.
+ */
+export function auditOfficePreviewOpenContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const indexRel = "packages/experimental/client-ui-office-frame-forwarding/src/index.ts";
+  const typesRel = "packages/experimental/client-ui-office-frame-forwarding/src/types.ts";
+  const indexText = readUpstream(upstreamDir, errors, "auditOfficePreviewOpenContract", indexRel);
+  const typesText = readUpstream(upstreamDir, errors, "auditOfficePreviewOpenContract", typesRel);
+  if (indexText === undefined || typesText === undefined) return { errors, hasOpen: false };
+  const hasStreamOpen = /@Remote\s*\(\s*\{\s*mode:\s*['"]stream['"]\s*\}\s*\)\s+open\s*\([^)]*request:\s*OfficeOpenRequest\b/u.test(indexText);
+  if (!hasStreamOpen) {
+    errors.push(`${indexRel}: @Remote({ mode: 'stream' }) open no longer accepts request: OfficeOpenRequest; align client/remote-workspace-display.js`);
+  }
+  const reqMatch = /interface\s+OfficeOpenRequest\s*\{([^}]*)\}/su.exec(typesText);
+  const reqBody = reqMatch?.[1] ?? "";
+  const hasHostId = /readonly\s+hostId\?:\s*string\b/u.test(reqBody);
+  const hasPath = /readonly\s+path:\s*string\b/u.test(reqBody);
+  if (!reqMatch || !hasHostId || !hasPath) {
+    errors.push(`${typesRel}: OfficeOpenRequest no longer declares readonly hostId?: string and readonly path: string; align client/remote-workspace-display.js`);
+  }
+  const hasOpen = hasStreamOpen && Boolean(reqMatch) && hasHostId && hasPath;
+  return { errors, hasOpen };
+}
+
+/**
+ * Audit 20: DSH 0.4.1-alpha.1 session-mode contract.
+ *
+ * Verifies the preset availability vocabulary, legacy `cordis` aliasing,
+ * `agentPresetSelectable` projection, single-choice picker suppression,
+ * Chat-use observation, and the upstream `ptc.patch.yml` snapshot.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - root of this plugin checkout.
+ * @returns {{ errors: string[], checked: boolean }} the verdict.
+ */
+export function auditSessionModesContract(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const displayRel = "packages/preset/agent-preset-registry/src/display.ts";
+  const registryRel = "packages/preset/agent-preset-registry/src/index.ts";
+  const sessionRel = "packages/preset/agent-preset-registry/src/session.ts";
+  const pickerRel = "packages/client/ui-agent-preset/src/client/PresetPicker.tsx";
+  const chatUseRel = "packages/client/ui-agent-preset/src/chat-use.ts";
+  const ptcRel = "packages/bundle/web-app/presets/ptc.patch.yml";
+
+  const displayText = readUpstream(upstreamDir, errors, "auditSessionModesContract", displayRel);
+  const registryText = readUpstream(upstreamDir, errors, "auditSessionModesContract", registryRel);
+  const sessionText = readUpstream(upstreamDir, errors, "auditSessionModesContract", sessionRel);
+  const pickerText = readUpstream(upstreamDir, errors, "auditSessionModesContract", pickerRel);
+  const chatUseText = readUpstream(upstreamDir, errors, "auditSessionModesContract", chatUseRel);
+  const ptcText = readUpstream(upstreamDir, errors, "auditSessionModesContract", ptcRel);
+
+  if (displayText !== undefined && !/PRESET_AVAILABILITIES\s*=\s*\[\s*'legacy'\s*,\s*'hidden'\s*\]/u.test(displayText)) {
+    errors.push(`${displayRel}: PRESET_AVAILABILITIES no longer declares ['legacy', 'hidden']`);
+  }
+  if (registryText !== undefined) {
+    if (!/canonicalId\s*\(\s*'cordis'\s*\)/u.test(registryText)) {
+      errors.push(`${registryRel}: missing canonicalId('cordis') aliasing`);
+    }
+    if (!/\bunavailable\b/u.test(registryText)) {
+      errors.push(`${registryRel}: missing unavailable roster mapping`);
+    }
+    if (!/@Remote\s*\(\s*'label'\s*\)/u.test(registryText)) {
+      errors.push(`${registryRel}: missing @Remote('label') endpoint`);
+    }
+  }
+  if (sessionText !== undefined && !/\bagentPresetSelectable\b/u.test(sessionText)) {
+    errors.push(`${sessionRel}: missing agentPresetSelectable projection`);
+  }
+  if (pickerText !== undefined && !/\bisCurrentPresetOnlyChoice\b/u.test(pickerText)) {
+    errors.push(`${pickerRel}: missing isCurrentPresetOnlyChoice guard`);
+  }
+  if (chatUseText !== undefined && !/\bobserveChatUse\b/u.test(chatUseText)) {
+    errors.push(`${chatUseRel}: missing observeChatUse helper`);
+  }
+  if (ptcText !== undefined) {
+    for (const marker of ["preset-ptc", "tool-registry-ptc", "tool-plugin-market"]) {
+      if (!ptcText.includes(marker)) errors.push(`${ptcRel}: missing expected row "${marker}"`);
+    }
+    const manifestPath = join(pluginRoot, "package.json");
+    if (existsSync(manifestPath)) {
+      const manifest = /** @type {{ devDependencies?: Record<string, unknown> }} */ (JSON.parse(readFileSync(manifestPath, "utf8")));
+      const snap = pluginRoot === ROOT
+        ? ptcSnapshotPath(pinnedLine(manifest))
+        : join(pluginRoot, "test", "fixtures", `ptc.patch.dsh-${pinnedLine(manifest)}.yml`);
+      if (existsSync(snap)) {
+        const snapshotText = readFileSync(snap, "utf8");
+        if (snapshotText.replace(/\r\n/gu, "\n") !== ptcText.replace(/\r\n/gu, "\n")) {
+          errors.push(`${ptcRel}: drifted from committed snapshot ${snap}`);
+        }
+      }
+    }
+  }
+  return { errors, checked: errors.length === 0 };
+}
+
+/**
+ * Audit 21: `permission.confirmation.content` keyed slot contract.
+ *
+ * Verifies the shared permission confirmation host exposes the keyed slot
+ * dispatched with `{ entryKey: preset }`, and `auto-review` still owns
+ * `key: AUTO_PRESET` exclusively (so this plugin must register only
+ * `key: "danger-full-access"`).
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasSlot: boolean, autoOwned: boolean }} the verdict.
+ */
+export function auditPermissionConfirmationSlotContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const hostRel = "packages/client/ui-permission-presets/src/client/PermissionConfirmationHost.tsx";
+  const autoRel = "packages/experimental/auto-review/src/client/index.ts";
+  const hostText = readUpstream(upstreamDir, errors, "auditPermissionConfirmationSlotContract", hostRel);
+  const autoText = readUpstream(upstreamDir, errors, "auditPermissionConfirmationSlotContract", autoRel);
+
+  const hasSlot = hostText !== undefined
+    && /'permission\.confirmation\.content'\s*:\s*\{[^}]*kind:\s*'keyed'[^}]*scope:\s*'root'/su.test(hostText)
+    && /renderSlot\s*\(\s*'permission\.confirmation\.content'[^)]*\{\s*entryKey:\s*preset\s*\}/su.test(hostText);
+  if (hostText !== undefined && !hasSlot) {
+    errors.push(`${hostRel}: permission.confirmation.content is no longer a root keyed slot dispatched with { entryKey: preset }`);
+  }
+  const autoOwned = autoText !== undefined
+    && /name:\s*'permission\.confirmation\.content'\s*,\s*key:\s*AUTO_PRESET\b/u.test(autoText);
+  if (autoText !== undefined && !autoOwned) {
+    errors.push(`${autoRel}: auto-review no longer registers permission.confirmation.content with key: AUTO_PRESET`);
+  }
+  return { errors, hasSlot, autoOwned };
+}
+
+/**
+ * Audit 22: upstream PTC runtime and Layer B `ptc.patch.yml` contract.
+ *
+ * Verifies the `./process` worker bundle export, `NodePtcRuntime` inject and
+ * method surface, `LaunchConfig` `node-script` + `bootstrapPath`, inherited
+ * fd 7 (`DSH_SUBPROCESS_CONTROL=pipe`), `tool-registry-ptc` `host: 'bound'`,
+ * and `preset-wsl-exec-host` parity against upstream `ptc.patch.yml`.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - root of this plugin checkout.
+ * @returns {{ errors: string[], checked: boolean }} the verdict.
+ */
+export function auditPtcRuntimeContract(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const pkgRel = "packages/ptc-runtime/ptc-runtime-node/package.json";
+  const indexRel = "packages/ptc-runtime/ptc-runtime-node/src/index.ts";
+  const launchRel = "packages/ptc-runtime/ptc-runtime-node/src/launch.ts";
+  const entryRel = "packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts";
+  const controlRel = "packages/subprocess/subprocess/src/control.ts";
+  const registryRel = "packages/core/tool-registry-ptc/src/index.ts";
+  const ptcPresetRel = "packages/bundle/web-app/presets/ptc.patch.yml";
+
+  const pkgText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", pkgRel);
+  const indexText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", indexRel);
+  const launchText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", launchRel);
+  const entryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", entryRel);
+  const controlText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", controlRel);
+  const registryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", registryRel);
+  const ptcPresetText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", ptcPresetRel);
+  // The distro runtime mounts through `Context.plugin()`; `use()` is only an
+  // alias on the published package, so the vendored source tree is the authority.
+  const cordisRegistryRel = "vendor/cordis/src/registry.ts";
+  const cordisRegistryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", cordisRegistryRel);
+  if (cordisRegistryText !== undefined && !/^\s*plugin\s*\(\s*plugin:\s*Plugin\b/mu.test(cordisRegistryText)) {
+    errors.push(`${cordisRegistryRel}: Context no longer declares plugin(plugin: Plugin, ...); align src/ptc-runtime-wsl.ts distro runtime mount`);
+  }
+
+  if (pkgText !== undefined) {
+    try {
+      const parsed = /** @type {{ exports?: Record<string, unknown> }} */ (JSON.parse(pkgText));
+      const procExport = parsed.exports?.["./process"];
+      const resolved = typeof procExport === "string"
+        ? procExport
+        : (typeof procExport === "object" && procExport !== null ? /** @type {{ default?: unknown }} */ (procExport).default : undefined);
+      if (resolved !== "./lib/process.js") {
+        errors.push(`${pkgRel}: exports["./process"] no longer resolves to "./lib/process.js" (got ${JSON.stringify(resolved)})`);
+      }
+    } catch (error) {
+      errors.push(`${pkgRel}: invalid JSON (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+  if (indexText !== undefined) {
+    if (!/export\s+class\s+NodePtcRuntime\b/u.test(indexText)) {
+      errors.push(`${indexRel}: missing export class NodePtcRuntime`);
+    }
+    const injectMatch = /static\s+inject\s*=\s*\[([^\]]*)\]/su.exec(indexText);
+    const injectBody = injectMatch?.[1] ?? "";
+    for (const dep of ["fs", "subprocess", "sandbox", "sandboxPolicy"]) {
+      if (!new RegExp(`['"]${dep}['"]`, "u").test(injectBody)) {
+        errors.push(`${indexRel}: NodePtcRuntime static inject missing '${dep}'`);
+      }
+    }
+    for (const method of ["resolve(", "run(", "release(", "registerEnvironmentInitializer("]) {
+      if (!indexText.includes(method)) {
+        errors.push(`${indexRel}: NodePtcRuntime missing method ${method}`);
+      }
+    }
+  }
+  if (launchText !== undefined) {
+    if (!/kind:\s*'node-script'/u.test(launchText) || !/bootstrapPath\?:\s*string/u.test(launchText) || !launchText.includes("resolveLaunch(")) {
+      errors.push(`${launchRel}: missing node-script LaunchConfig with optional bootstrapPath and resolveLaunch()`);
+    }
+  }
+  if (entryText !== undefined) {
+    if (!entryText.includes("openInheritedControlChannel") || !entryText.includes("runNodeMain")) {
+      errors.push(`${entryRel}: missing openInheritedControlChannel or runNodeMain`);
+    }
+  }
+  if (controlText !== undefined) {
+    if (!/SUBPROCESS_CONTROL_FD\s*=\s*7\b/u.test(controlText)) {
+      errors.push(`${controlRel}: SUBPROCESS_CONTROL_FD is no longer 7`);
+    }
+    if (!/SUBPROCESS_CONTROL_ENV\s*=\s*'DSH_SUBPROCESS_CONTROL'/u.test(controlText)) {
+      errors.push(`${controlRel}: SUBPROCESS_CONTROL_ENV is no longer 'DSH_SUBPROCESS_CONTROL'`);
+    }
+    if (!/marker\s*!==\s*'pipe'/u.test(controlText)) {
+      errors.push(`${controlRel}: openInheritedControlChannel no longer checks marker !== 'pipe'`);
+    }
+  }
+  if (registryText !== undefined) {
+    if (!/new\s+PtcToolRegistry\([^)]*RUN_CODE_NAME[^)]*host:\s*'bound'/su.test(registryText)) {
+      errors.push(`${registryRel}: PtcToolRegistry no longer registers RUN_CODE_NAME with host: 'bound'`);
+    }
+  }
+  const pluginPatchPath = join(pluginRoot, "cordis.patch.yml");
+  if (ptcPresetText !== undefined && existsSync(pluginPatchPath)) {
+    try {
+      const upstreamPatch = parsePatch(ptcPresetText);
+      const pluginPatch = parsePatch(readFileSync(pluginPatchPath, "utf8"));
+      const upstreamPtc = presetOf(upstreamPatch, "preset-ptc").plugins;
+      const actualLayerB = presetOf(pluginPatch, "preset-wsl-exec-host").plugins;
+      const expected = expectedSlots(upstreamPtc).map((slot) =>
+        slot.id === "tool-cua" && slot.row !== undefined
+          ? { ...slot, row: { ...slot.row, disabled: true } }
+          : slot,
+      );
+      const jobsIndex = expected.findIndex((slot) => slot.id === "tool-jobs");
+      if (jobsIndex >= 0) expected.splice(jobsIndex + 1, 0, { id: "wsl-doctor-tool", own: true });
+      const docIndex = expected.findIndex((slot) => slot.id === "tool-document");
+      if (docIndex >= 0) expected.splice(docIndex + 1, 0, { id: "lsp-wsl", own: true });
+      for (const diff of slotDiffs("wsl-exec-host", expected, actualLayerB)) {
+        errors.push(`layer-b ptc parity: ${diff}`);
+      }
+    } catch (error) {
+      errors.push(`layer-b ptc parity: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { errors, checked: errors.length === 0 };
+}
+
+/**
+ * Run all upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
  * @returns {{
@@ -1681,6 +2066,13 @@ export function auditWorkspaceFilesContract(upstreamDir) {
  *   remoteWorkspaceContract: { execHostFiles: boolean },
  *   workspaceFilesContract: { methods: string[] },
  *   fileReferenceContract: { configKeys: string[] },
+ *   fsWriteOptionsContract: { methods: string[] },
+ *   agentPresetSelectContract: { hasSelect: boolean },
+ *   officeKitRenderContract: { hasRender: boolean },
+ *   officePreviewOpenContract: { hasOpen: boolean },
+ *   sessionModesContract: { checked: boolean },
+ *   permissionConfirmationSlotContract: { hasSlot: boolean, autoOwned: boolean },
+ *   ptcRuntimeContract: { checked: boolean },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1711,6 +2103,13 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const remoteWorkspaceContract = auditRemoteWorkspaceContract(resolvedUpstream);
   const workspaceFilesContract = auditWorkspaceFilesContract(resolvedUpstream);
   const fileReferenceContract = auditFileReferenceContract(resolvedUpstream);
+  const fsWriteOptionsContract = auditFsWriteOptionsContract(resolvedUpstream);
+  const agentPresetSelectContract = auditAgentPresetSelectContract(resolvedUpstream);
+  const officeKitRenderContract = auditOfficeKitRenderContract(resolvedUpstream);
+  const officePreviewOpenContract = auditOfficePreviewOpenContract(resolvedUpstream);
+  const sessionModesContract = auditSessionModesContract(resolvedUpstream, pluginRoot);
+  const permissionConfirmationSlotContract = auditPermissionConfirmationSlotContract(resolvedUpstream);
+  const ptcRuntimeContract = auditPtcRuntimeContract(resolvedUpstream, pluginRoot);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -1732,6 +2131,13 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...remoteWorkspaceContract.errors,
     ...workspaceFilesContract.errors,
     ...fileReferenceContract.errors,
+    ...fsWriteOptionsContract.errors,
+    ...agentPresetSelectContract.errors,
+    ...officeKitRenderContract.errors,
+    ...officePreviewOpenContract.errors,
+    ...sessionModesContract.errors,
+    ...permissionConfirmationSlotContract.errors,
+    ...ptcRuntimeContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -1758,6 +2164,16 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     remoteWorkspaceContract: { execHostFiles: remoteWorkspaceContract.execHostFiles },
     workspaceFilesContract: { methods: workspaceFilesContract.methods },
     fileReferenceContract: { configKeys: fileReferenceContract.configKeys },
+    fsWriteOptionsContract: { methods: fsWriteOptionsContract.methods },
+    agentPresetSelectContract: { hasSelect: agentPresetSelectContract.hasSelect },
+    officeKitRenderContract: { hasRender: officeKitRenderContract.hasRender },
+    officePreviewOpenContract: { hasOpen: officePreviewOpenContract.hasOpen },
+    sessionModesContract: { checked: sessionModesContract.checked },
+    permissionConfirmationSlotContract: {
+      hasSlot: permissionConfirmationSlotContract.hasSlot,
+      autoOwned: permissionConfirmationSlotContract.autoOwned,
+    },
+    ptcRuntimeContract: { checked: ptcRuntimeContract.checked },
     presetDiffs,
     upgrades,
   };

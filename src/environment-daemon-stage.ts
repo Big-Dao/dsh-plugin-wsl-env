@@ -34,7 +34,7 @@ export interface EnvironmentDaemonBanner {
 }
 
 /**
- * Parse the protocol-1.0 JSON banner carried on line 1 of `daemon.js`
+ * Parse the protocol JSON banner carried on line 1 of `daemon.js`
  * (`// dsh-exec-host-daemon {...}`). Returns `undefined` when absent or
  * malformed; `stageEnvironmentDaemon` rejects such bundles.
  */

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import { defineTool, ToolsService } from "@deepseek-ai/dsh-tools";
 import { apply, promoteToolDefinition, remoteRunCodeDenial } from "../lib/run-code-guard.js";
+import { markWslPtcRuntimeActive } from "../lib/ptc-wsl-bridge.js";
 
 test("run_code is denied only for remote workspace placeholders", () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-run-code-guard-"));
@@ -634,4 +635,55 @@ test("promoteToolDefinition wraps lsp to propagate Layer B worktree host.cwd via
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("run_code is allowed on confirmed WSL hosts only while ptc-runtime-wsl is active", () => {
+  const root = mkdtempSync(join(tmpdir(), "dsh-run-code-ptc-"));
+  const store = join(root, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-test", cwd: "/home/u/project", directory: "project" }));
+  try {
+    const config = { remoteWorkspaceStore: store };
+    const active = { wslPtcActive: true };
+    assert.match(remoteRunCodeDenial(config, "run_code", placeholder) ?? "", /run_code is disabled/u, "inactive runtime stays fail-closed");
+    assert.equal(remoteRunCodeDenial(config, "run_code", placeholder, undefined, undefined, active), undefined);
+    assert.equal(remoteRunCodeDenial(config, "run_code", placeholder, { id: "wsl-test", cwd: "/home/u/project" }, undefined, active), undefined);
+    assert.match(
+      remoteRunCodeDenial(config, "run_code", placeholder, { id: "ssh-prod", cwd: "/srv/app" }, undefined, active) ?? "",
+      /run_code is disabled/u,
+      "a non-WSL explicit host is still denied",
+    );
+    assert.match(remoteRunCodeDenial(config, "load_workspace_dependencies", placeholder, undefined, undefined, active) ?? "", /disabled/u);
+    assert.equal(
+      remoteRunCodeDenial(config, "run_code", root, { id: "wsl-ubuntu", cwd: "/home/u" }, undefined, active),
+      undefined,
+      "an unmapped WSL execution host is allowed when active",
+    );
+    assert.match(
+      remoteRunCodeDenial(config, "run_code", root, { id: "wsl-ubuntu", cwd: "/home/u" }) ?? "",
+      /execution host wsl-ubuntu/u,
+    );
+    assert.notEqual(
+      remoteRunCodeDenial(config, "run_code", placeholder, undefined, undefined, { wslPtcActive: true, isWslHost: () => false }),
+      undefined,
+      "a host rejected by the predicate stays denied",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the ref-counted active marker survives overlapping registrations", async () => {
+  const { isWslPtcRuntimeActive } = await import("../lib/ptc-wsl-bridge.js");
+  const carrier = {};
+  assert.equal(isWslPtcRuntimeActive(carrier), false);
+  const first = markWslPtcRuntimeActive(carrier);
+  const second = markWslPtcRuntimeActive(carrier);
+  assert.equal(isWslPtcRuntimeActive(carrier), true);
+  first();
+  first();
+  assert.equal(isWslPtcRuntimeActive(carrier), true, "an HMR replacement keeps the marker alive");
+  second();
+  assert.equal(isWslPtcRuntimeActive(carrier), false);
 });

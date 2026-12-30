@@ -59,6 +59,7 @@ export interface SessionModeRepairState {
     readonly from?: string;
     readonly at?: string;
     readonly reason?: string;
+    readonly reloadRequired?: boolean;
 }
 export interface SessionModesServiceOptions {
     readonly auditPath?: string;

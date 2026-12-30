@@ -42,6 +42,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `dsh-plugin-wsl-env/file-reference-wsl` | `WslFileReferenceService` | [`lib/file-reference-wsl.js`](../lib/file-reference-wsl.js) | 替换随发的 `file-reference-local` 行：宿主机工作区委托给上游 `LocalFileReferenceService`；WSL 工作区经路由后的 `ctx.fs`（发行版内驻留 agent 读取 ext4）维护有界、可失效的索引，沿用上游排序以及符号链接、隐藏项与排除目录规则。 |
 | `dsh-plugin-wsl-env/auto-preset` | `auto-preset` | [`lib/auto-preset.js`](../lib/auto-preset.js) | 按工作区坐标选择环境 preset：合规发行版目录绑定 `wsl`；Windows 原生目录或 Windows 访问目录只有在操作者通过客户端阻塞式同意对话框明确批准该路径（`wslWindowsWorkspaces`）后才允许 `wsl`，否则在首次挂载前改用宿主 preset 并纠正实时会话。显式选择的其他非 WSL preset 保持不变。该行同时是唯一的 `wslAccessPolicy` 服务提供者（`wslPresetId`、`hostPresetId`、`windowsWorkspaces`、`wslWindowsWorkspaces`），供 `session-modes` 读取。 |
 | `dsh-plugin-wsl-env/preset-meta` | `wsl-preset-meta` | [`lib/preset-meta.js`](../lib/preset-meta.js) | 本地化两个 WSL preset 的随包显示文案：非中文界面把 `preset-wsl` / `preset-wsl-exec-host` 的随包中文名称与描述显示为英文，操作者自定义的元数据保持原样；语言切换时通过 `settings/document-updated` 触发客户端重读 roster。 |
+| `dsh-plugin-wsl-env/ptc-runtime-wsl` | `ptc-runtime-wsl` | [`lib/ptc-runtime-wsl.js`](../lib/ptc-runtime-wsl.js) | 包装根 `ctx.ptcRuntime`，让 `run_code` 在 WSL 发行版内执行：cwd 或沙箱策略解析为 Layer A UNC 工作区或 Layer B 执行主机的调用，会路由到按发行版隔离的上游 `NodePtcRuntime`，其 worker 在插件的 `bwrap` 隔离内运行（Layer B 的 `danger-full-access` 调用仍处于守护进程外层 profile 之内）。`wsl.exe` 只转发 stdin/stdout/stderr，因此 worker 继承的 fd 7 控制通道由 stdio 复用器重建：发行版内启动器（[`lib/ptc-wsl-launcher.js`](../lib/ptc-wsl-launcher.js)）与宿主侧句柄（[`lib/ptc-wsl-bridge.js`](../lib/ptc-wsl-bridge.js)）。worker 包与启动器按内容寻址部署到 `~/.cache/dsh-wsl/ptc`（[`lib/ptc-wsl-stage.js`](../lib/ptc-wsl-stage.js)）。Windows 工作区原样透传。该行挂载且上游 worker 包可解析时，`run-code-guard`、`wsl_doctor` 与提示词说明会把已确认 WSL 主机上的 `run_code` 视为可用；否则继续拒绝。 |
 | `dsh-plugin-wsl-env/shell-env` | `wsl-shell-env` | [`lib/shell-env.js`](../lib/shell-env.js) | 向受管 `DSH_*` 命名空间注入 `DSH_WSL_DISTRO`、`DSH_WSL_SHELL`、`DSH_WSL_HOME` 与 `DSH_WSL_PORTS`，并按工作区确定目标发行版（默认及固定发行版信息在挂载时探测，其余发行版在相应会话创建时按需预热）。端口列表为各活跃发行版的快照，按 `portsRefreshMs`（默认 10000 ms）周期刷新，刚启动的监听端口可能存在短暂延迟。 |
 | `dsh-plugin-wsl-env/preflight` | `wsl-preflight` | [`lib/preflight.js`](../lib/preflight.js) | 在会话启动时运行环境检查——若 `startup: true`（默认开启），也会在插件加载时运行一次——将 doctor 检查结果作为非阻断警告输出。 |
 | `dsh-plugin-wsl-env/wsl-host-skills` | `wsl-host-user-skills` | [`lib/wsl-host-skills.js`](../lib/wsl-host-skills.js) | 注册 `ctx.skills` 提供者，把 Windows 宿主用户 skill（`~/.dsh/skills`、`~/.agents/skills`）暴露给 Layer B 的 WSL 唯一机器查找：发现与解析委托真实上游文件系统提供者，再把候选改标为 WSL 执行宿主 handle 与 `/mnt/<盘符>/…` 路径。标准、可切换主机与非 WSL 查找不受影响。 |
@@ -78,6 +79,7 @@ GUI 文件树与预览功能继续沿用内置 `workspace-files` 行。由于其
 | `fs-routing` | 位于应用层，禁用内置 `fs-sandbox` 行 | 根平面 `ctx.fs` 无会话归属，且内置写围栏在根平面无调用方 |
 | `directory-picker-wsl`、`wsl-shell-env`、`auto-preset`、`wsl-preset-meta`、`wsl-preflight`、`wsl-host-skills`、`wsl-update-check`、`wsl-cwd-prompt`、`wsl-doctor-command`、`wsl-status`、`wsl-plugin-update`、`wsl-policy`、`wsl-session-modes`、`wsl-session-modes-route`、`wsl-env-client-host` | 位于应用层 | 服务职责跨越单一 preset 边界：`shell-env` 按会话工作区动态解析环境变量，而提示、诊断与面板入口在无活跃会话时也必须可用 |
 | `wsl-doctor-tool` | 位于 `preset-wsl` 内（面向模型） | 工具面随 preset 切换：Windows 目录会话继续保留宿主内置工具集 |
+| `ptc-runtime-wsl` | 应用层，紧随 `run-code-guard` | 它包装根 `ctx.ptcRuntime`，而根服务不属于任何 preset isolate realm，因此两种 WSL preset 的 `run_code` 都能进入发行版，Windows 会话则原样透传 |
 
 `wsl-session-modes` 与 `wsl-session-modes-route` 同样位于应用层：修复 seam 需要包装宿主 `sessionController.agents`，模式快照与路由要跨全部工作区和会话回答，不依赖 preset 隔离域；修复最终以 `agent-preset/selected` 事件生效。
 
@@ -390,6 +392,11 @@ src/probe-cache.ts           which probe verdicts may be remembered (pure)
 src/provider-common.ts       distro, home, runtime and writable-root helpers
 src/provider-marker.ts       Symbol.for prototype brand identifying plugin-owned
                              root-plane providers
+src/ptc-runtime-wsl.ts       root-plane run_code runtime: routes WSL targets to a
+                             per-distro upstream NodePtcRuntime
+src/ptc-wsl-bridge.ts        host-side stdio multiplexer handle and the active marker
+src/ptc-wsl-launcher.ts      frame protocol and the in-distro fd 7 launcher source
+src/ptc-wsl-stage.ts         worker bundle resolution and content-addressed staging
 src/remote-workspace-entry-route.ts opt-in authenticated placeholder creation route
 src/remote-workspace-entry.ts plan/create idempotent remote-workplace placeholders
 src/remote-workspace-files.ts map official placeholder paths to WSL reads

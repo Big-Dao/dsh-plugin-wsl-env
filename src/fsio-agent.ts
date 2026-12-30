@@ -757,12 +757,19 @@ export class DistroFs {
    * @param options - the publish options.
    * @returns resolves when the publish landed.
    */
-  async writeFileAtomic(linuxPath: string, content: string | Uint8Array, { mode, createIfAbsent, expectedVersion, signal, agent }: {
+  async writeFileAtomic(linuxPath: string, content: string | Uint8Array, { mode, createMode, createIfAbsent, expectedVersion, signal, agent }: {
     /**
-     * The mode to publish (omitted keeps the temp's 0600 for a create; the
-     * caller passes the incumbent's for an edit).
+     * The exact mode to publish (omitted keeps the temp's 0600 unless
+     * `createMode` is supplied; the caller passes the incumbent's for a
+     * replacement or edit).
      */
     mode?: number,
+    /**
+     * POSIX creation mode (`0o000..0o777`) for a new file, masked by the
+     * distro agent's current `umask`. Encoded on the wire as `c<octal>`.
+     * Ignored when `mode` is also specified.
+     */
+    createMode?: number,
     /**
      * Guarded-create intent: publish with a no-replace link carrying this
      * display path in errors.
@@ -783,11 +790,16 @@ export class DistroFs {
   } = {}): Promise<void> {
     throwIfAborted(signal, "write");
     const displayPath = createIfAbsent?.displayPath ?? linuxPath;
+    const modeArg = mode !== undefined
+      ? (mode & 0o7777).toString(8)
+      : createMode !== undefined
+        ? `c${(createMode & 0o777).toString(8).padStart(3, "0")}`
+        : "-";
     const result = await this.request(
       "write",
       [
         linuxPath,
-        mode === undefined ? "-" : (mode & 0o7777).toString(8),
+        modeArg,
         createIfAbsent ? "no-replace" : "replace",
         expectedVersion ?? "-",
         content,

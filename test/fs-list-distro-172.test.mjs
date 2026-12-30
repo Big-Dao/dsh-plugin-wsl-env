@@ -363,8 +363,8 @@ test("restrictToDistro refuses foreign-distro targets with watch's exact refusal
   /** Unconfined write routes (source or sole target is the foreign one). */
   /** @type {Array<[string, WriteRoute]>} */
   const writeRoutes = [
-    ["writeText", (fs, target, policy) => fs.writeText(target, "x", undefined, signal, policy)],
-    ["writeBytes", (fs, target, policy) => fs.writeBytes(target, new Uint8Array([1]), undefined, signal, policy)],
+    ["writeText", (fs, target, policy) => fs.writeText(target, "x", { createMode: 0o644 }, signal, policy)],
+    ["writeBytes", (fs, target, policy) => fs.writeBytes(target, new Uint8Array([1]), { createMode: 0o644 }, signal, policy)],
     ["editText", (fs, target, policy) => fs.editText(target, { oldString: "a", newString: "b", replaceAll: false }, undefined, signal, policy)],
     ["patchText", (fs, target, policy) => fs.patchText(target, [], undefined, signal, policy)],
     ["deleteFile", (fs, target, policy) => fs.deleteFile(target, undefined, signal, policy)],
@@ -449,8 +449,8 @@ test("non-distro targetKeys refuse like watch on target-routed methods, and move
     rejectionOf(() => wslFs.readBytes(nonUnc, signal, 16)),
     rejectionOf(() => wslFs.readByteRange(nonUnc, { offset: 0, length: 4 }, signal)),
     rejectionOf(() => wslFs.listDir(nonUnc, signal)),
-    rejectionOf(() => wslFs.writeText(nonUnc, "x", undefined, signal)),
-    rejectionOf(() => wslFs.writeBytes(nonUnc, new Uint8Array([1]), undefined, signal)),
+    rejectionOf(() => wslFs.writeText(nonUnc, "x", { createMode: 0o644 }, signal)),
+    rejectionOf(() => wslFs.writeBytes(nonUnc, new Uint8Array([1]), { createMode: 0o644 }, signal)),
     rejectionOf(() => wslFs.editText(nonUnc, { oldString: "a", newString: "b", replaceAll: false }, undefined, signal)),
     rejectionOf(() => wslFs.patchText(nonUnc, [], undefined, signal)),
     rejectionOf(() => wslFs.deleteFile(nonUnc, undefined, signal)),
@@ -537,7 +537,7 @@ test("restrictToDistro controls: relaxed, auto and default modes match watch's r
     relaxed.agentSubstrates.set(FOREIGN_DISTRO, foreignSub.substrate);
     assert.equal((await relaxed.stat(foreign, signal))?.version, "v1", "stat reaches the foreign substrate when restrictToDistro is off");
     assert.equal(await relaxed.readText(foreign, signal), "text");
-    await relaxed.writeText(foreign, "x", undefined, signal, { mode: "danger-full-access", workspaceRoot: WORKSPACE });
+    await relaxed.writeText(foreign, "x", { createMode: 0o644 }, signal, { mode: "danger-full-access", workspaceRoot: WORKSPACE });
     assert.ok(foreignSub.calls.includes("stat") && foreignSub.calls.includes("readText") && foreignSub.calls.includes("writeText"));
     assert.deepEqual(pinned.calls, [], "the foreign target is served by its own distro's substrate");
   }

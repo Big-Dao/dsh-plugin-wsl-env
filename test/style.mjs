@@ -266,6 +266,7 @@ const runtimePeerAllowed = new Set([
   "src/policy-route.ts", // integration: the panel's security/cache policy route
   "src/preflight.ts", // integration: session-start advisories
   "src/provider-common.ts", // provider: the shared provider glue
+  "src/ptc-runtime-wsl.ts", // integration: two-world WSL PTC runtime wrapper and distro bridge
   "src/remote-terminal.ts", // provider: remote terminal routing reaches the remote-workspace file adapter
   "src/remote-workspace-entry.ts", // integration: placeholder creation re-exports the remote-workspace store helper
   "src/remote-workspace-files.ts", // provider: WSL routing for remote workspace placeholders

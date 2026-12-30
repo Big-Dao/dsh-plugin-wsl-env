@@ -8,7 +8,12 @@
  *   node test/preset-choice.test.mjs
  */
 import assert from "node:assert/strict";
-import { isDefaultPresetChoice, isWindowsAccessWorkspace, shouldAdoptWslPreset } from "../lib/preset-choice.js";
+import {
+  isDefaultPresetChoice,
+  isNonWorkspacePreset,
+  isWindowsAccessWorkspace,
+  shouldAdoptWslPreset,
+} from "../lib/preset-choice.js";
 
 let passed = 0;
 /**
@@ -160,6 +165,20 @@ check("a non-default explicit id is an operator choice", () => {
 
 check("a missing registry default cannot be matched", () => {
   assert.equal(isDefaultPresetChoice("host", undefined), false);
+});
+
+check("chat and minimal are non-workspace presets and never adopt WSL", () => {
+  assert.equal(isNonWorkspacePreset("chat"), true);
+  assert.equal(isNonWorkspacePreset("minimal"), true);
+  assert.equal(isNonWorkspacePreset("ptc"), false);
+  assert.equal(isDefaultPresetChoice("chat", "chat"), false);
+  assert.equal(isDefaultPresetChoice("minimal", "minimal"), false);
+  assert.equal(isDefaultPresetChoice(undefined, "chat"), false);
+  assert.equal(isDefaultPresetChoice(undefined, "minimal"), false);
+  assert.equal(shouldAdoptWslPreset({ cwd: DISTRO_CWD, current: "chat", fallback: "chat" }), false);
+  assert.equal(shouldAdoptWslPreset({ cwd: DISTRO_CWD, current: "minimal", fallback: "minimal" }), false);
+  assert.equal(shouldAdoptWslPreset({ cwd: DISTRO_CWD, current: undefined, fallback: "chat" }), false);
+  assert.equal(shouldAdoptWslPreset({ cwd: DISTRO_CWD, current: undefined, fallback: "minimal" }), false);
 });
 
 console.log(`\n${passed} checks passed`);

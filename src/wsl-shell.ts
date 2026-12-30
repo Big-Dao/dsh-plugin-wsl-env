@@ -2,6 +2,7 @@ import z from "@deepseek-ai/schemastery";
 import type Schema from "@deepseek-ai/schemastery";
 import { randomUUID } from "node:crypto";
 import { ENV_OVERRIDES, LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
+import { LocalShellExecutor, type LocalShellConfig } from "@deepseek-ai/dsh-shell-local";
 import { classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, SandboxUnavailableError } from "@deepseek-ai/dsh-sandbox";
 import { isAnotherDistrosUnc, isRelativeWorldPath, toLinuxPath, windowsToLinuxMount } from "./paths.js";
 import { pinnedDistro } from "./distro-route.js";
@@ -167,16 +168,15 @@ interface WslShellExecutorConfig {
  * see docs/UPSTREAM-SPAWN-SEAM.md. Type-level bridge only; the runtime class
  * is untouched.
  */
-export type SpawnSeamExecutor = Omit<LocalBashExecutor, "spawnSpec"> & {
+export type SpawnSeamExecutor = Omit<LocalShellExecutor<LocalShellConfig>, "spawnSpec"> & {
   spawnSpec: (
     spec: ShellExecSpec,
-    argv: string[],
-    stdoutMaxBytes: number,
+    argv: readonly string[],
     signal?: AbortSignal,
   ) => SubprocessSpawnSpec;
 };
 
-const inheritedSpawnSpec = (LocalBashExecutor.prototype as unknown as SpawnSeamExecutor).spawnSpec;
+const inheritedSpawnSpec = (LocalShellExecutor.prototype as unknown as SpawnSeamExecutor).spawnSpec;
 
 /** The per-process confinement facts retained until settlement. */
 interface ProcessFacts {
@@ -220,7 +220,6 @@ const unusableShell = (distro: string): Error =>
  * `wsl.exe`) and the process working directory (wsl.exe must be started from a
  * Windows directory, while the Linux directory rides on `--cd`).
  */
-// @ts-expect-error — LocalBashExecutor.spawnSpec is private upstream; a wsl.exe spawn must start from a Windows directory (docs/UPSTREAM-SPAWN-SEAM.md)
 export class WslShellExecutor
   extends LocalBashExecutor {
   static inject = ["subprocess", "sandboxPolicy"];
@@ -792,6 +791,7 @@ export class WslShellExecutor
    * @param inner - the already-confined distro argv, when confinement applies.
    * @returns the argv to spawn.
    */
+  // @ts-expect-error — LocalBashExecutor declares protected argv(spec) in 0.4.1-alpha.1; WslShellExecutor overrides execute() directly and keeps this 4-arg helper for internal and test callers.
   argv(spec: ShellExecSpec, distro: string, shell: string, inner?: string[]): string[] {
     const config = this.wslConfig;
     const distroArgs = distro.length > 0 ? ["-d", distro] : [];
@@ -825,13 +825,12 @@ export class WslShellExecutor
    *
    * @param spec - resolved execution settings.
    * @param argv - the argv from {@link WslShellExecutor.argv}.
-   * @param stdoutMaxBytes - per-call stdout cap.
    * @param signal - the spawn cancellation signal.
    * @returns the subprocess spawn spec.
    */
-  spawnSpec(spec: ShellExecSpec, argv: string[], stdoutMaxBytes: number, signal?: AbortSignal): SubprocessSpawnSpec {
+  spawnSpec(spec: ShellExecSpec, argv: readonly string[], signal?: AbortSignal): SubprocessSpawnSpec {
     const config = this.wslConfig;
-    const base = inheritedSpawnSpec.call(this, spec, argv, stdoutMaxBytes, signal);
+    const base = inheritedSpawnSpec.call(this, spec, argv, signal);
     // WSL imports only the names listed in WSLENV. The managed DSH_* facts are
     // included by prefix so every contributed variable rides along. PATH is
     // deliberately never listed: putting it here would replace the distro's
@@ -1205,6 +1204,7 @@ export class WslShellExecutor
    * @returns the live shell process handle.
    */
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
+    spec.signal?.throwIfAborted();
     const config = this.wslConfig;
     const resolved = await this.withDefaultWorkdir(spec);
     const distro = await this.distroForRequest(resolved.workdir, resolved.sandboxPolicy, configuredCwd(config));
@@ -1222,10 +1222,14 @@ export class WslShellExecutor
       && config.networkIsolation === "none"
       && resolved.sandboxPolicy !== undefined
       && resolved.sandboxPolicy.mode !== "danger-full-access";
+    resolved.signal?.throwIfAborted();
     if (config.agent) {
       try {
         return await this.executeViaAgent(resolved, distro, shell, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices);
       } catch (error) {
+        // Caller cancellation during preparation rejects with the caller's
+        // reason and never falls back to a one-shot launch.
+        if (resolved.signal?.aborted === true) resolved.signal.throwIfAborted();
         // Only an out-of-service agent that never took the command falls
         // back; anything else (a cwd refusal, a sandbox refusal, a command
         // whose state is unknown) is the command's own verdict.
@@ -1299,6 +1303,7 @@ export class WslShellExecutor
     const useScope = await this.wantsSessionRuntime(distro);
     const runtime = useScope ? this.sessionRuntimeFor(sandboxEnabled ? policy : undefined, resolved, distro, writableRoots, socketMasks, maskInterop, denyMasks, unshareNet, allowDevices) : undefined;
     const agent = runtime !== undefined ? runtime.agent : await this.executionAgent(distro);
+    resolved.signal?.throwIfAborted();
     // A session runtime's own bwrap profile applies the mounts, so the
     // command must NOT be wrapped a second time: the per-command probe still
     // runs (it is the bwrap availability check and the denial facts), but its

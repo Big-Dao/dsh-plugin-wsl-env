@@ -76,6 +76,7 @@ export const OWN_ROWS = Object.freeze({
 export const FIXED_KEYS = Object.freeze({
   "tool-bash": Object.freeze({ disabled: false }),
   "tool-pwsh": Object.freeze({ disabled: true }),
+  "tool-plugin-market": Object.freeze({ disabled: Object.freeze({ __jsExpr: "!ctx.get('profileContext')" }) }),
 });
 /** @type {Readonly<Record<string, string>>} */
 const OWN_NAMES = Object.freeze({
@@ -320,6 +321,9 @@ export function parityDiffs({ upstream, actual }) {
     const value = copyConfig[key];
     if (typeof value !== "string" || value.trim().length === 0) diffs.push(`preset-wsl.config.${key}: the mode selector needs a non-empty string`);
   }
+  if (copyConfig.availability !== "hidden") {
+    diffs.push(`preset-wsl.config.availability: must be "hidden", not ${show(copyConfig.availability)}`);
+  }
   const [realm, ...others] = copy.plugins;
   if (realm === undefined || others.length > 0) {
     diffs.push(`preset-wsl.config.plugins: must hold exactly one row, the "wsl-env" group every row mounts inside`);
@@ -405,18 +409,20 @@ export function renderPreset(upstreamText, actualText) {
     return next < 0 ? body.length : next;
   };
 
+  const formatFixedValue = (/** @type {unknown} */ value) => (isExpression(value) ? `!!js ${JSON.stringify(value.__jsExpr)}` : String(value));
   for (const [id, fixed] of Object.entries(FIXED_KEYS)) {
     const start = body.findIndex((line) => line === `              - id: ${id}`);
     if (start < 0) continue;
     const end = rowEnd(start);
     for (const [key, value] of Object.entries(fixed)) {
+      const renderedValue = formatFixedValue(value);
       const at = body.findIndex((line, index) => index > start && index < end && line.startsWith(`                ${key}:`));
       if (at >= 0) {
-        body[at] = `                ${key}: ${String(value)}`;
+        body[at] = `                ${key}: ${renderedValue}`;
       } else {
         const nameAt = body.findIndex((line, index) => index > start && index < end && line.startsWith("                name:"));
         if (nameAt < 0) throw new Error(`preset-sync: the "${id}" row has no name line to attach "${key}" to`);
-        body.splice(nameAt + 1, 0, `                ${key}: ${String(value)}`);
+        body.splice(nameAt + 1, 0, `                ${key}: ${renderedValue}`);
       }
     }
   }
@@ -467,6 +473,13 @@ export function pinnedLine(manifest) {
  * @returns {string} the snapshot's path.
  */
 export const snapshotPath = (line) => join(FIXTURES, `standard.patch.dsh-${line}.yml`);
+
+/**
+ * The committed snapshot of one line's ptc (Agent Mode) preset.
+ * @param {string} line - the harness version.
+ * @returns {string} the snapshot's path.
+ */
+export const ptcSnapshotPath = (line) => join(FIXTURES, `ptc.patch.dsh-${line}.yml`);
 
 /**
  * Where the upstream side of a comparison comes from.

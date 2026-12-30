@@ -18,7 +18,7 @@ the tool-side declaration is in
 | `bash` | `packages/shell/tool-bash` | runs in the distro |
 | `read`, `write`, `edit`, `apply_patch`, `read_image` | `packages/fs/tool-fs` | runs on the distro filesystem |
 | `glob`, `grep` | `packages/fs/tool-fs-search` | runs on the distro filesystem |
-| `run_code` | `packages/core/tool-registry-ptc` | the PTC root runs on the host |
+| `run_code` | `packages/core/tool-registry-ptc` | runs inside the distro through `ptc-runtime-wsl` (refused while that row is not mounted) |
 
 These are the tools the WSL execution-host example is for. The list is pinned
 by Leg 8 of `check:upstream`: it reads each source above and requires
@@ -52,13 +52,27 @@ Layer B rows, `run-code-guard` included, are mounted:
 | `terminal_*`, `user_terminal_*` (no `host` upstream either) | work: bridged to `host: 'independent'` and run through the routed `subprocess-wsl` / `sandbox-wsl` |
 | `timeline_*` (`@deepseek-ai/dsh-timeline`, no `host` upstream either) | work: `run-code-guard` promotes them to `host: 'independent'` on WSL execution hosts (covering pre-loaded global registrations via `ToolsService.selectBaseRoot`); non-WSL `ssh-*` hosts remain denied, and the guard steps back automatically once upstream declares `host: 'independent'` |
 
-`run_code` declares `host: 'bound'` upstream, but the `run-code-guard` row
-refuses it whenever the workspace is a Layer B placeholder or a WSL execution
-host is selected: the program would run on the Windows Host while its nested
-tools target WSL. The bridged tools above are refused on a non-WSL execution
-host (`ssh-*`).
+`run_code` declares `host: 'bound'` upstream, but its program body runs in
+whichever `ctx.ptcRuntime` the Host process holds, so on its own a selected
+WSL host would move only the nested tool calls while the model-authored code
+ran on Windows. The `ptc-runtime-wsl` row closes that gap: it wraps the root
+runtime and routes a call whose cwd or sandbox policy resolves to a WSL
+workspace (Layer B placeholder or selected WSL host, and Layer A UNC) to an
+upstream Node PTC worker started inside the distro by the distro's Node, under
+the `bwrap` confinement the Session's policy asks for. The worker's fd 7
+control channel crosses `wsl.exe` over stdio, since `wsl.exe` forwards only
+stdin/stdout/stderr. While that row is mounted and the upstream worker bundle
+resolves, `run-code-guard` lets `run_code` through on a confirmed WSL host and
+`wsl_doctor` drops its `exec-host.ptc-runtime` warning. Otherwise `run_code`
+stays refused for a Layer B placeholder or a selected WSL host, exactly as
+before. The bridged tools above are refused on a non-WSL execution host
+(`ssh-*`), and so is `run_code`.
 
-For Python/Node work on a WSL execution-host Session, use `bash` inside the distro and its own
+A `danger-full-access` Session skips the per-call `bwrap` profile; on a Layer B
+workspace the worker then still runs inside the daemon's outer profile while
+`environment-wsl-config` keeps its sandbox on.
+
+For Python/Node work when `ptc-runtime-wsl` is not mounted, use `bash` inside the distro and its own
 tools; `document_convert` / `document_recalculate` work through the path-mapping bridge when the
 Windows drive is visible by default (parsing still happens in the Windows-host OfficeKit, outside
 the WSL sandbox). Under `interopVisibility: masked`, or when parsing must be
@@ -113,14 +127,15 @@ and load-order dependencies.
   previews, ports, document tools and `present` all go through the plugin's
   providers.
 - **Layer B preset (default)**: the shipped `preset-wsl-exec-host` declares
-  `wsl-exec-host` and displays as "Standard mode (WSL)"; it is the default for
+  `wsl-exec-host` and displays as "WSL environment"; it is the default for
   new WSL workspaces and the target of the one-shot Layer A migration. It
-  derives from the 0.4.0-rc.1 standard preset with bound `tool-bash` enabled
-  and `tool-pwsh` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; it
+  derives from the 0.4.1-alpha.1 `ptc` preset (Agent Mode: `tool-registry-ptc`
+  mounted, `run_code` the only directly callable tool) with bound `tool-bash` enabled
+  and `tool-pwsh` / `tool-cua` disabled, and no plugin `wsl-shell`/`wsl-fs`/doctor rows; it
   still needs the official exec-host bundle.
 - **Layer B mode** (the New Session host option from
   `examples/exec-host-wsl.cordis.patch.yml`) is the official execution-host
-  path. On 0.4.0-rc.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to
+  path. On 0.4.1-alpha.1 first add `@deepseek-ai/dsh-client-ui-exec-host` to
   `dsh.profile.bundles`, then add this plugin's WSL provider under
   `insert:`. It covers the bound tools plus every independent tool, and is the
   right choice when the workflow is read/write/edit/bash/glob/grep/run_code.

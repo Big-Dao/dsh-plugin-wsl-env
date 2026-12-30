@@ -198,7 +198,19 @@ interface ClientPresetService {
   list: () => Promise<{ ok?: boolean; error?: ClientServiceError; value?: { presets?: ClientPresetEntry[] } }>;
 }
 
-type ClientSessionSummary = { cwd?: string; localPath?: string; parentId?: string; origin?: string; blank?: boolean };
+type ClientSessionSummary = {
+  cwd?: string;
+  localPath?: string;
+  parentId?: string;
+  origin?: string;
+  blank?: boolean;
+  retainedBy?: Readonly<Record<string, number>>;
+  projectionValues?: {
+    agentPreset?: string | null;
+    agentPresetSelectable?: boolean;
+    sessionListMetadata?: { blank?: boolean };
+  };
+};
 type ClientSessionSnapshot = { byId: Record<string, ClientSessionSummary> };
 type ClientSessionCreateOptions = { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string };
 type ClientSessionsService = {
@@ -255,9 +267,16 @@ type ClientSlotSnapshotNode = {
   occupants?: Array<{ active?: boolean; priority?: number }>;
 };
 
+type ClientPermissionConfirmationProps = {
+  preset: string;
+  target: "session" | "default";
+  dismiss: () => void;
+};
+
 interface ClientSlots {
   inject: (name: string, install: () => Generator<unknown, void, unknown>) => void;
   register: {
+    (spec: { name: "permission.confirmation.content"; key: string }, render: (props: ClientPermissionConfirmationProps) => unknown): unknown;
     (spec: Record<string, unknown>, render: (props: ClientSlotProps) => unknown): unknown;
     (spec: Record<string, unknown>, render: (props: ClientDirectoryFlowProps) => unknown): unknown;
   };
@@ -302,6 +321,13 @@ type ClientServiceMap = {
   "remote:desktopFiles"?: {
     open?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
     applications?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+  };
+  "remote:officeKit"?: {
+    render?: (sessionId: string, target: unknown, ...rest: unknown[]) => Promise<unknown>;
+    generation?: (signal?: AbortSignal) => Promise<unknown>;
+  };
+  "remote:officePreview"?: {
+    open?: (sessionId: string, request: unknown, ...rest: unknown[]) => AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
   };
   /** Official Execution Host client Remote; `createWorkspace` marks the remote-workspace capable release. */
   "remote:execHostOption"?: { createWorkspace?: unknown };

@@ -84,7 +84,7 @@ async function run(ctx, config) {
   const target = `${config.outside}.fs`;
   try {
     const resolved = await ctx.fs.resolve(target);
-    const written = await ctx.fs.writeText(resolved, "unconfined\n");
+    const written = await ctx.fs.writeText(resolved, "unconfined\n", { createMode: 0o644 });
     const text = await ctx.fs.readText(resolved);
     check("a write outside the workspace root is not fenced", written?.operation !== undefined && text === "unconfined\n", `operation=${String(written?.operation)} text=${JSON.stringify(text)}`);
   } catch (error) {

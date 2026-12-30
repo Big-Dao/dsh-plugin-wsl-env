@@ -64,6 +64,8 @@ export interface AgentExecRequest {
     finalAnswerGraceMs?: number;
     /** Whether the abort in progress is the execution layer's own stop. */
     ownAbort?: () => boolean;
+    /** Whether the abort in progress is this layer's own timeout timer. */
+    isTimeout?: () => boolean;
     /** Fired once when the agent dequeues the request (its ACK). */
     onAck?: () => void;
     /**

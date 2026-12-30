@@ -148,6 +148,13 @@ check("wsl-preflight is mounted as a real top-level row", () => {
   assert.equal(row?.disabled, undefined);
 });
 
+check("ptc-runtime-wsl is mounted as a real top-level row", () => {
+  const row = byId.get("ptc-runtime-wsl");
+  assert.equal(row?.name, "dsh-plugin-wsl-env/ptc-runtime-wsl");
+  assert.equal(row?.disabled, undefined);
+  assert.equal(/** @type {Record<string, unknown> | undefined} */ (row?.config)?.enabled, true);
+});
+
 check("file-reference-local is replaced by the WSL-aware provider", () => {
   assert.equal(byId.get("file-reference-local")?.disabled, true);
   const row = byId.get("file-reference-wsl");
@@ -271,8 +278,8 @@ check("the routed root filesystem actually starts through the Loader, not just c
     assert.deepEqual(Array.from(await router.readBytes(target, undefined, 8)), [1, 2]);
     assert.deepEqual(Array.from(await router.readByteRange(target, { offset: 0, length: 1 })), [1]);
     assert.deepEqual(await router.listDir(directory), []);
-    assert.equal((await router.writeText(target, "x"))?.operation, "update");
-    assert.equal((await router.writeBytes(target, new Uint8Array([0, 255])))?.operation, "create");
+    assert.equal((await router.writeText(target, "x", { createMode: 0o644 }))?.operation, "update");
+    assert.equal((await router.writeBytes(target, new Uint8Array([0, 255]), { createMode: 0o644 }))?.operation, "create");
     assert.equal((await router.editText(target, { oldString: "a", newString: "b", replaceAll: false }))?.version, "v");
     // The client's resource addresses normalize UNC to forward slashes; the
     // router must dispatch that spelling to the distro backend across the
@@ -344,11 +351,11 @@ check("the routed root filesystem actually starts through the Loader, not just c
     assert.equal(Buffer.from(await router.readBytes(hostFile, undefined, 64)).toString("utf8"), "hello\n");
     assert.equal(Buffer.from(await router.readByteRange(hostFile, { offset: 0, length: 5 })).toString("utf8"), "hello");
     assert.deepEqual((await router.listDir(hostDir)).map((entry) => entry.name), ["child.txt"]);
-    assert.equal((await router.writeText(hostFile, "reset\n"))?.operation, "update");
+    assert.equal((await router.writeText(hostFile, "reset\n", { createMode: 0o644 }))?.operation, "update");
     assert.equal((await router.editText(hostFile, { oldString: "reset", newString: "edited", replaceAll: false }))?.after, "edited\n");
     // The alpha.3 byte write keeps the inherited host implementation too.
     const hostBlob = await router.resolve(join(root, "host-blob.bin"));
-    const hostBytes = await router.writeBytes(hostBlob, new Uint8Array([0x00, 0xff, 0x0a]));
+    const hostBytes = await router.writeBytes(hostBlob, new Uint8Array([0x00, 0xff, 0x0a]), { createMode: 0o644 });
     assert.equal(hostBytes.operation, "create", "the host byte write published through the local backend");
     assert.deepEqual(Array.from(await router.readBytes(hostBlob, undefined, 8)), [0x00, 0xff, 0x0a]);
     // The peer's 0.2.2-rc.1 move operation keeps its inherited host

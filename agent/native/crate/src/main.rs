@@ -559,7 +559,15 @@ fn create_staging(directory: &Path, base: &str) -> io::Result<std::path::PathBuf
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let staging = directory.join(format!(".{}.{}.{token}.tmpdir", staging_base(base), std::process::id()));
         match fs::DirBuilder::new().mode(0o700).create(&staging) {
-            Ok(()) => return Ok(staging),
+            Ok(()) => {
+                // Restore 0700 after creation so a restrictive umask (e.g. 200)
+                // cannot strip the owner write bit needed to stage content.
+                if let Err(error) = fs::set_permissions(&staging, fs::Permissions::from_mode(0o700)) {
+                    let _ = fs::remove_dir(&staging);
+                    return Err(error);
+                }
+                return Ok(staging);
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -743,9 +751,24 @@ fn fs_execute(
             let expected = text(3);
             let content = args.get(4).cloned().unwrap_or_default();
             let target = path.as_path();
-            if mode != "-" && !is_octal_mode(&mode) {
-                return Err(("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\"")));
-            }
+            let (create_mode, exact_mode) = if mode == "-" {
+                (None, None)
+            } else if let Some(oct) = mode.strip_prefix('c') {
+                if !is_octal_mode(oct) {
+                    return Err(("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\"")));
+                }
+                let parsed = u32::from_str_radix(oct, 8).unwrap_or(0);
+                if parsed > 0o777 {
+                    return Err(("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\"")));
+                }
+                (Some(parsed), None)
+            } else {
+                if !is_octal_mode(&mode) {
+                    return Err(("io".to_string(), format!("cannot write \"{pd}\": invalid mode \"{mode}\"")));
+                }
+                let parsed = u32::from_str_radix(&mode, 8).unwrap_or(0);
+                (None, Some(parsed & 0o7777))
+            };
             let directory = target.parent().unwrap_or_else(|| Path::new("."));
             if !directory.is_dir() {
                 if let Err(error) = fs::create_dir(directory) {
@@ -761,22 +784,31 @@ fn fs_execute(
             let staging = create_staging(directory, &base)
                 .map_err(|error| (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")))?;
             let temp = staging.join("content");
-            let staged = (|| {
-                let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+            let staged: Result<Option<u32>, io::Error> = (|| {
+                let (mut file, final_mode) = if let Some(requested) = create_mode {
+                    // Let the kernel mask `requested` with the process umask before
+                    // restricting the staged file to owner-only while content writes.
+                    let file = OpenOptions::new().write(true).create_new(true).mode(requested).open(&temp)?;
+                    let masked = file.metadata()?.permissions().mode() & requested;
+                    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+                    (file, Some(masked))
+                } else {
+                    let file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+                    (file, exact_mode)
+                };
                 file.write_all(&content)?;
                 file.sync_all()?;
-                Ok(())
+                Ok(final_mode)
             })();
-            if let Err(error) = staged {
-                let _ = fs::remove_dir_all(&staging);
-                return Err((reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")));
-            }
-            if mode != "-" {
-                // The shell agent's `chmod "$mode"` fails loudly on a mode it
-                // cannot parse; publishing the staged file at its 0600 default
-                // instead would silently lie about the requested permissions.
-                let parsed = u32::from_str_radix(&mode, 8).unwrap_or(0);
-                fs::set_permissions(&temp, fs::Permissions::from_mode(parsed & 0o7777))
+            let final_mode = match staged {
+                Ok(final_mode) => final_mode,
+                Err(error) => {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err((reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}")));
+                }
+            };
+            if let Some(target_mode) = final_mode {
+                fs::set_permissions(&temp, fs::Permissions::from_mode(target_mode))
                     .map_err(|error| {
                         let _ = fs::remove_dir_all(&staging);
                         (reason_for(&error).to_string(), format!("cannot write \"{pd}\": {error}"))
@@ -1959,6 +1991,47 @@ mod tests {
         let missing = resolve_path(&root.join("missing").join("child")).expect("ENOENT walks to existing ancestor");
         assert_eq!(missing, root.join("missing").join("child").to_string_lossy().into_owned());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_create_mode_validates_prefix_and_range() {
+        let root = std::env::temp_dir().join(format!("dsh-agent-cmode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create root");
+        let cancelled = Arc::new(AtomicBool::new(false));
+        for bad in [b"c999".as_slice(), b"c1755".as_slice(), b"c64".as_slice(), b"cbad".as_slice()] {
+            let target = root.join("bad.txt");
+            let err = fs_execute(
+                "write",
+                &[
+                    target.to_string_lossy().into_owned().into_bytes(),
+                    bad.to_vec(),
+                    b"no-replace".to_vec(),
+                    b"-".to_vec(),
+                    b"x".to_vec(),
+                ],
+                &cancelled,
+                None,
+            );
+            assert_eq!(err.expect_err("invalid createMode must fail").0, "io");
+        }
+        let target = root.join("ok.txt");
+        let ok = fs_execute(
+            "write",
+            &[
+                target.to_string_lossy().into_owned().into_bytes(),
+                b"c600".to_vec(),
+                b"no-replace".to_vec(),
+                b"-".to_vec(),
+                b"hello".to_vec(),
+            ],
+            &cancelled,
+            None,
+        );
+        assert!(ok.is_ok(), "c600 createMode must succeed: {ok:?}");
+        assert_eq!(fs::read(&target).expect("read ok.txt"), b"hello");
+        assert_eq!(fs::metadata(&target).expect("stat ok.txt").permissions().mode() & 0o177, 0);
         let _ = fs::remove_dir_all(&root);
     }
 }

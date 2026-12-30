@@ -12,13 +12,14 @@
  */
 export declare const stagedBwrapShims: Map<string, Promise<string>>;
 export declare const stagedDaemons: Map<string, Promise<string>>;
+export declare const stagedPtcAssets: Map<string, Promise<string>>;
 export declare const verifiedNodes: Map<string, Promise<string>>;
 export declare const resolvedRipgreps: Map<string, Promise<string | undefined>>;
 export declare const managedNodeInstalls: Map<string, Promise<string>>;
 export declare const managedElectronInstalls: Map<string, Promise<string>>;
 export declare const managedRipgrepInstalls: Map<string, Promise<string>>;
 export declare const ensuredRipgreps: Map<string, Promise<string>>;
-/** Forget cached staged-daemon, bwrap-shim, Node and Electron install entries (for tests). */
+/** Forget cached staged-daemon, bwrap-shim, PTC-asset, Node and Electron install entries (for tests). */
 export declare function resetEnvironmentDaemonCacheForTests(): void;
 /** Forget cached distro Node version checks (for tests). */
 export declare function resetDistroNodeCacheForTests(): void;

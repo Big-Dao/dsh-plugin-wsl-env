@@ -137,7 +137,7 @@ test("remote placeholder processPath stays the Host placeholder so sessions can 
 test("root fs refuses writes to remote workspace placeholders and ignores non-placeholder paths", async () => {
   const { fs } = routerFixture();
   await assert.rejects(
-    () => fs.writeText(target(join(PLACEHOLDER, "hello.md")), "changed"),
+    () => fs.writeText(target(join(PLACEHOLDER, "hello.md")), "changed", { createMode: 0o644 }),
     (error) => error instanceof FsError && error.code === "FS_PERMISSION_DENIED",
   );
   await assert.rejects(
@@ -240,7 +240,7 @@ test("root fs maps broken or cross-realm placeholder marker errors to FS_IO_ERRO
       for await (const _chunk of stream) { /* consume */ }
     }, (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR");
     await assert.rejects(
-      () => fs.writeText(file, "x"),
+      () => fs.writeText(file, "x", { createMode: 0o644 }),
       (/** @type {any} */ error) => error instanceof FsError && error.code === "FS_IO_ERROR",
     );
   }

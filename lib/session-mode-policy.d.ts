@@ -25,6 +25,7 @@ export interface ModeAccessPolicy {
     readonly wslPresetId: string;
     readonly wslExecHostPresetId: string;
     readonly hostPresetId?: string;
+    readonly hostPresetIds?: readonly string[];
 }
 export interface SessionModeDecision {
     readonly type: SessionMode;

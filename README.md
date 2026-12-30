@@ -74,9 +74,20 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.4.0-rc.1` | The `next` dist-tag is currently `0.4.0-rc.1` (checked 2026-12-27), which satisfies the floor; `alpha` (`0.4.0-alpha.3`) and `latest` (`0.3.0-rc.5`) are below the floor and are refused with `incompatible-version`. Install that line with `npm i -g @deepseek-ai/dsh@next`, or update the Desktop app to a `0.4.0-rc.1` or newer build. Check with `dsh --version` before installing |
+| DSH `>= 0.4.1-alpha.1` | Plugin prerelease `0.48.0-alpha.2` (`@next`) targets DSH `>= 0.4.1-alpha.1` (checked 2026-12-29); `next` and `latest` on `@deepseek-ai/dsh` are still `0.4.0-rc.2` (use `@deepseek-ai/dsh@alpha` for `0.4.1-alpha.1`). Users on DSH `0.4.0-rc.1–rc.2` must install `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (see the compatibility table below) |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
+
+### DSH version ↔ plugin version (2026-12-30)
+
+| DSH version | Plugin version / npm dist-tag | Install note |
+|---|---|---|
+| `>= 0.4.1-alpha.1` | `0.48.0-alpha.2` (`@next`) | `dsh-plugin-wsl-env@next`; requires `@deepseek-ai/dsh@alpha` (or matching Desktop build) |
+| `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0` (`@latest` / `@dsh-0.4.0`) | `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (Discover market auto-picks the highest compatible version) |
+
+Downgrading from `0.48.0-alpha.2` to `0.47.0` requires uninstalling first or reinstalling with an explicit version.
+
+`0.48.0` stays on `@next` while DSH `0.4.1` is prerelease; `0.47.0` remains on `@latest` / `@dsh-0.4.0` for DSH `0.4.0-rc.1–rc.2`, and the stable `0.48.0` moves to `latest` only when DSH `0.4.1` reaches rc/stable.
 
 Notes:
 - Never edits `resources/app.asar` and transparently delegates read-only access for packaged built-in skills.
@@ -85,7 +96,7 @@ Notes:
 
 Found it useful? A star helps the next person whose PowerShell keeps fighting back; if something breaks, run `npx -y dsh-plugin-wsl-env --bundle doctor.json` and open an issue with that file — the same invitation closes a READY doctor run, and nothing is collected passively.
 
-**New WSL workspaces default to Layer B.** With the official Execution Host bundle enabled, adding a WSL folder through the normal **Add workspace** flow creates a Layer B workspace (`Standard mode (WSL)`); eligible existing Layer A workspaces are migrated once at first launch. Layer A (`Standard mode (WSL compatible)`) remains the mode of existing Layer A sessions and the operator's emergency fallback (`defaultMode: a`); sessions with an invalid mode are repaired when opened (including pre-WSL `standard` and invalid A/B modes). The one-shot migration runs once; skipped or failed workspaces need a manual retry, and rolled-back workspaces can be migrated again from the panel. Ordinary Windows workspaces are not recorded. Without the official bundle the panel shows guidance to enable it while rollback remains available. See [Layer B migration](docs/MIGRATION.md#layer-b-migration).
+**New WSL workspaces default to Layer B.** With the official Execution Host bundle enabled, adding a WSL folder through the normal **Add workspace** flow creates a Layer B workspace (`WSL environment`); eligible existing Layer A workspaces are migrated once at first launch. Layer A (`WSL environment (legacy)`) remains the mode of existing Layer A sessions and the operator's emergency fallback (`defaultMode: a`); sessions with an invalid mode are repaired when opened (including pre-WSL `standard` and invalid A/B modes). The one-shot migration runs once; skipped or failed workspaces need a manual retry, and rolled-back workspaces can be migrated again from the panel. Ordinary Windows workspaces are not recorded. Without the official bundle the panel shows guidance to enable it while rollback remains available. See [Layer B migration](docs/MIGRATION.md#layer-b-migration).
 
 ## Using it
 
@@ -148,7 +159,7 @@ app level (per process, coordinate-routed)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
 ├─ session-modes: classifies sessions/workspaces and repairs invalid modes on open
-└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.0-rc.1): confined ctx.execHosts handles
+└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.1-alpha.1): confined ctx.execHosts handles
 
 wsl preset (per session)
 ├─ wsl-shell: login shell execution

@@ -469,12 +469,20 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     }
     const origUpdateEnv = Reflect.get(rawWorkspaces, "updateEnvironment");
     if (typeof origUpdateEnv === "function") {
-      d = replaceMethod(rawWorkspaces, "updateEnvironment", async function (/** @type {unknown} */ environmentId, /** @type {unknown} */ resources) {
-        const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay));
+      d = replaceMethod(rawWorkspaces, "updateEnvironment", async function (/** @type {unknown} */ environmentId, /** @type {unknown} */ resources, /** @type {unknown[]} */ ...rest) {
+        const updated = await origUpdateEnv.call(rawWorkspaces, environmentId, mapResources(resources, localPathForDisplay), ...rest);
         if (updated === null || typeof updated !== "object") return updated;
         const row = /** @type {Record<string, unknown>} */ (updated);
         const mapped = mapResources(row.resources, remotePathForLocal);
         return mapped === row.resources ? updated : { ...row, resources: mapped };
+      });
+      if (d) disposers.push(d);
+    }
+    const origInsideInstall = Reflect.get(rawWorkspaces, "insideInstallationDirectory");
+    if (typeof origInsideInstall === "function") {
+      d = replaceMethod(rawWorkspaces, "insideInstallationDirectory", async function (/** @type {unknown} */ path, /** @type {unknown[]} */ ...rest) {
+        const mapped = typeof path === "string" ? (localPathForDisplay(path) ?? path) : path;
+        return origInsideInstall.call(rawWorkspaces, mapped, ...rest);
       });
       if (d) disposers.push(d);
     }
@@ -645,6 +653,86 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     };
     d = replaceMethod(rawFiles, "changes", wrappedChanges); if (d) disposers.push(d);
   }
+  // Optional: DSH 0.4.1-alpha.1 routes Office previews by WorkspaceLocation
+  // (`officeKit.render(sessionId, location, priority, signal)`). Wrap it when
+  // present — or lazily when `remote:officeKit` mounts after this adapter — so
+  // placeholder display paths map back to the Host coordinate and the returned
+  // `absolutePath` maps back to the displayed Linux path, while leaving the
+  // Blob bytes untouched.
+  /**
+   * Wrap one method on an optional Remote service immediately when present, or
+   * lazily when it mounts after this adapter installs.
+   * @param {"remote:officeKit" | "remote:officePreview"} serviceName - optional Remote service key.
+   * @param {string} methodName - method name to replace on the raw service object.
+   * @param {(raw: object, original: Function) => Function} buildWrapper - builds the replacement method.
+   * @param {string} label - effect label for lazy disposal.
+   */
+  const attachOptionalRemote = (serviceName, methodName, buildWrapper, label) => {
+    /** @type {WeakSet<object>} */
+    const wrapped = new WeakSet();
+    /** @param {unknown} candidate */
+    const wrap = (candidate) => {
+      const raw = rawService(candidate);
+      if (raw === undefined || raw === null || typeof raw !== "object" || wrapped.has(raw)) return undefined;
+      const orig = Reflect.get(raw, methodName);
+      if (typeof orig !== "function") return undefined;
+      const undo = replaceMethod(raw, methodName, buildWrapper(raw, orig));
+      if (undo === undefined) return undefined;
+      wrapped.add(raw);
+      return () => { wrapped.delete(raw); undo(); };
+    };
+    const immediate = wrap(service(ctx, serviceName));
+    if (immediate !== undefined) {
+      disposers.push(immediate);
+      return;
+    }
+    const injectFn = Reflect.get(ctx, "inject");
+    if (typeof injectFn === "function") {
+      const fork = injectFn.call(ctx, [serviceName], (/** @type {ClientScope} */ scope) => {
+        const disp = wrap(service(scope, serviceName));
+        if (disp !== undefined) scope.effect(() => disp, label);
+      });
+      if (fork !== null && typeof fork === "object" && typeof Reflect.get(fork, "dispose") === "function") {
+        disposers.push(() => { Reflect.get(fork, "dispose").call(fork); });
+      }
+    }
+  };
+  attachOptionalRemote(
+    "remote:officeKit",
+    "render",
+    (rawOfficeKit, origRender) => async function (/** @type {string} */ sessionId, /** @type {unknown} */ target, /** @type {unknown[]} */ ...rest) {
+      if (isRemoteLocation(target)) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      if (m === undefined) return origRender.call(rawOfficeKit, sessionId, target, ...rest);
+      const result = await origRender.call(rawOfficeKit, sessionId, mapTargetToLocal(m, target), ...rest);
+      return mapObject(result, m, localToRemotePath);
+    },
+    "wsl-env: remote officeKit path display",
+  );
+  // Optional: DSH 0.4.1-alpha.1 routes native Office frame-forwarding previews
+  // through `officePreview.open(sessionId, request, signal)`, where `request`
+  // carries optional `hostId` and absolute `path` alongside view identity.
+  // Wrap it immediately or lazily so placeholder display paths map back to the
+  // Host coordinate while preserving `hostId`, `address`, `owner`, `revision`,
+  // and streamed progress frames untouched.
+  attachOptionalRemote(
+    "remote:officePreview",
+    "open",
+    (rawOfficePreview, origOpen) => async function* (/** @type {string} */ sessionId, /** @type {unknown} */ request, /** @type {unknown[]} */ ...rest) {
+      if (isRemoteLocation(request)) {
+        const stream = await origOpen.call(rawOfficePreview, sessionId, request, ...rest);
+        for await (const frame of stream) yield frame;
+        return;
+      }
+      ensureMapping(sessionId); const waiting = pending.get(sessionId); if (waiting !== undefined) await waiting;
+      const m = mappings.get(sessionId);
+      const mappedRequest = m === undefined ? request : mapTargetToLocal(m, request);
+      const stream = await origOpen.call(rawOfficePreview, sessionId, mappedRequest, ...rest);
+      for await (const frame of stream) yield frame;
+    },
+    "wsl-env: remote officePreview path display",
+  );
   const hasHostQuery = (/** @type {string} */ address) => {
     const queryIndex = address.indexOf("?");
     if (queryIndex === -1) return false;

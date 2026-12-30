@@ -76,6 +76,7 @@ const SLOTS = {
   panel: { name: "settings.section", id: "wsl-env" },
   overlay: "shell.overlay",
   modeBanner: { name: "conversation.input.dock", id: "wsl-env.session-mode-banner" },
+  permissionNotice: { name: "permission.confirmation.content", key: "danger-full-access" },
   turnTail: "conversation.chat.turnTail",
 };
 
@@ -271,10 +272,11 @@ const createCtx = (config) => {
         records.checkedResources.push(resources);
         return true;
       },
-      updateEnvironment: async (/** @type {string} */ environmentId, /** @type {unknown} */ resources) => {
-        records.updatedEnvironments.push({ environmentId, resources });
+      updateEnvironment: async (/** @type {string} */ environmentId, /** @type {unknown} */ resources, /** @type {unknown} */ options) => {
+        records.updatedEnvironments.push(options === undefined ? { environmentId, resources } : { environmentId, resources, options });
         return config.updateEnvironmentRaw === undefined ? { environmentId, resources } : config.updateEnvironmentRaw;
       },
+      insideInstallationDirectory: async (/** @type {string} */ path) => path === REMOTE_PLACEHOLDER,
     } : {}),
     ...(workspaceCreateEnabled ? {
       create: async (/** @type {{ path: string }} */ options) => {
@@ -317,6 +319,25 @@ const createCtx = (config) => {
     ...(workspaceServices ? {
       sessions: sessionsService,
       "remote:workspaceFiles": remoteWorkspaceFiles,
+      ...(config.officeKit === true ? {
+        "remote:officeKit": {
+          async render(/** @type {string} */ sessionId, /** @type {any} */ location, /** @type {unknown} */ priority) {
+            records.officeKitRenders = records.officeKitRenders ?? [];
+            records.officeKitRenders.push({ sessionId, location, priority });
+            return { ok: true, value: { absolutePath: location.hostId ? location.path : `${REMOTE_PLACEHOLDER}\\doc.docx`, data: new Blob(["%PDF-1.4"], { type: "application/pdf" }) } };
+          },
+        },
+      } : {}),
+      ...(config.officePreview === true ? {
+        "remote:officePreview": {
+          async *open(/** @type {string} */ sessionId, /** @type {any} */ request) {
+            records.officePreviewOpens = records.officePreviewOpens ?? [];
+            records.officePreviewOpens.push({ sessionId, request });
+            yield { kind: "stage", stage: "document" };
+            yield { kind: "opened", document: { documentId: "d1" } };
+          },
+        },
+      } : {}),
       ...(config.resources === true ? {
         resources: {
           providers: new Map([["file", {
@@ -403,6 +424,26 @@ const createCtx = (config) => {
       if (names.includes("remote")) {
         install({ ...scope, remote });
         return;
+      }
+      if (names.includes("remote:officeKit")) {
+        if (services["remote:officeKit"] !== undefined) install(scope);
+        else {
+          records.officeKitInject = (/** @type {any} */ candidate) => {
+            services["remote:officeKit"] = candidate;
+            install(scope);
+          };
+        }
+        return { dispose() { records.officeKitInjectDisposed = true; } };
+      }
+      if (names.includes("remote:officePreview")) {
+        if (services["remote:officePreview"] !== undefined) install(scope);
+        else {
+          records.officePreviewInject = (/** @type {any} */ candidate) => {
+            services["remote:officePreview"] = candidate;
+            install(scope);
+          };
+        }
+        return { dispose() { records.officePreviewInjectDisposed = true; } };
       }
       if (workspaceServices && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
     },
@@ -854,7 +895,11 @@ const render = (config = {}) => {
     container.id = `slot-${kind}`;
     document.body.append(container);
     const root = createRoot(container);
-    root.render(registration.render(kind === "panel" ? { close: () => {} } : props));
+    root.render(registration.render(kind === "panel"
+      ? { close: () => {} }
+      : kind === "permissionNotice"
+        ? { preset: "danger-full-access", target: "session", dismiss: () => {}, ...(config.permissionProps ?? {}) }
+        : props));
     roots.push(root);
     mounted.push(kind);
   }

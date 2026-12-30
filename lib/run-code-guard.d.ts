@@ -96,15 +96,23 @@ interface WorkingDirectorySlice {
         cwd: string;
     } | null, signal?: AbortSignal) => Promise<unknown>;
 }
+/** Options controlling WSL-specific allowances in {@link remoteRunCodeDenial}. */
+export interface RemoteRunCodeDenialOptions {
+    /** True only when `ptc-runtime-wsl` is active in this composition root. */
+    readonly wslPtcActive?: boolean;
+    /** Optional host-handle predicate; defaults to `/^wsl-/iu`. */
+    readonly isWslHost?: (hostId: string) => boolean;
+}
 /**
  * @param config - remote workspace store path.
  * @param toolName - model tool being invoked.
  * @param cwd - session working directory.
  * @param host - the selected execution host's binding, when one is active.
  * @param localPath - the workingDirectory service's current local path, when different from the header.
+ * @param options - optional WSL PTC runtime status.
  * @returns denial reason for a Host-only tool in a remote workspace, otherwise undefined.
  */
-export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string, host?: RemoteWorkingDirectoryHost, localPath?: string): string | undefined;
+export declare function remoteRunCodeDenial(config: RunCodeGuardConfig, toolName: string, cwd: string, host?: RemoteWorkingDirectoryHost, localPath?: string, options?: RemoteRunCodeDenialOptions): string | undefined;
 /**
  * Rewrite a POSIX `cwd` passed to `terminal_open` in a Layer B remote-workspace
  * placeholder session so upstream `path.resolve(placeholder, cwd)` lands in the

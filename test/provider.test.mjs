@@ -1317,7 +1317,7 @@ check("a denyReads entry the probe refuses fails a read and a change as FS_IO_ER
     // The refusal is the operator's to fix; nothing in it offers a wider mode.
     && /wider|escalat|permission mode/iu.test(/** @type {{ message?: string }} */ (error).message ?? "") === false;
   await assert.rejects(() => fs.readText(target), carries, "a read");
-  await assert.rejects(() => fs.writeText(target, "content"), carries, "and a change under workspace-write, before the workspace fence runs");
+  await assert.rejects(() => fs.writeText(target, "content", { createMode: 0o644 }), carries, "and a change under workspace-write, before the workspace fence runs");
   assert.deepEqual(unreached, [], "the substrate is never reached");
 });
 
@@ -1449,17 +1449,17 @@ check("a new file created inside a listed directory is refused before anything i
     && /** @type {{ code?: string }} */ (error).code === "FS_READ_DENIED"
     && error.message === modifyDeniedRefusal(target.displayPath).message;
   const plain = await fs.resolve(`${CREDS}/new-key`);
-  await assert.rejects(() => fs.writeText(plain, "content"), refused(plain), "a new file straight inside the listed directory");
+  await assert.rejects(() => fs.writeText(plain, "content", { createMode: 0o644 }), refused(plain), "a new file straight inside the listed directory");
   const throughLink = await fs.resolve("/home/andy/proj/link/new-key");
   assert.equal(throughLink.displayPath, `${CREDS}/new-key`, "precondition: the missing file resolves under the listed directory");
   await assert.rejects(
-    () => fs.writeText(throughLink, "content"),
+    () => fs.writeText(throughLink, "content", { createMode: 0o644 }),
     refused(throughLink),
     "and one reached through a link, although nothing exists there yet — refused with the plugin's own code and text",
   );
   assert.deepEqual(written, [], "nothing was written");
   // Control: a new file beside the link, outside the list, is written.
-  await fs.writeText(await fs.resolve("/home/andy/proj/new-file"), "content");
+  await fs.writeText(await fs.resolve("/home/andy/proj/new-file"), "content", { createMode: 0o644 });
   assert.deepEqual(written, ["/home/andy/proj/new-file"], "a new file outside the list still reaches the substrate");
 });
 
@@ -1532,8 +1532,8 @@ check("every change entry refuses a denied endpoint before the substrate is reac
   const hunks = [{ lineNumber: 1, oldLines: ["a"], newLines: ["b"], isEndOfFile: false }];
   /** @type {Array<[string, () => Promise<unknown>]>} */
   const entries = [
-    ["writeText", () => fs.writeText(denied, "content")],
-    ["writeBytes", () => fs.writeBytes(denied, new Uint8Array(0))],
+    ["writeText", () => fs.writeText(denied, "content", { createMode: 0o644 })],
+    ["writeBytes", () => fs.writeBytes(denied, new Uint8Array(0), { createMode: 0o644 })],
     ["editText", () => fs.editText(denied, editOf("a"))],
     ["patchText", () => fs.patchText(denied, hunks)],
     ["deleteFile", () => fs.deleteFile(denied)],
@@ -1565,7 +1565,7 @@ check("the deny refusal comes before the workspace fence, so no wider mode is of
   // offer — the wrong remedy for an operator's list — so the deny guard runs first.
   const outside = { displayPath: "/home/andy/.ssh/id", targetKey: FsTargetKey(`\\\\wsl.localhost\\${DISTRO}\\home\\andy\\.ssh\\id`) };
   await assert.rejects(
-    () => fs.writeText(outside, "content"),
+    () => fs.writeText(outside, "content", { createMode: 0o644 }),
     (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_READ_DENIED" && error.message === modifyDeniedRefusal(outside.displayPath).message,
   );
   assert.deepEqual(reached, []);
@@ -1586,7 +1586,7 @@ check("read-only keeps its own mode refusal first and never consults the deny li
     throw new Error("must not be reached");
   };
   await assert.rejects(
-    () => fs.writeText(credsTarget(), "content"),
+    () => fs.writeText(credsTarget(), "content", { createMode: 0o644 }),
     (error) => error instanceof FsError && /** @type {{code?: string}} */ (error).code === "FS_SANDBOX_DENIED" && error.message === 'cannot write "/home/andy/proj/creds/id": file access denied under read-only mode',
     "the read-only refusal is unchanged, for a hidden target as for any other",
   );
@@ -1605,7 +1605,7 @@ check("without denyReads a change adds no round trip, and an unfenced deployment
   };
   methodTable(substrate).writeText = async () => ({ version: "v2", operation: "update", before: null, after: "content" });
   const target = { displayPath: "/home/andy/proj/a.ts", targetKey: FsTargetKey(`${WORKSPACE}\\a.ts`) };
-  await fs.writeText(target, "content");
+  await fs.writeText(target, "content", { createMode: 0o644 });
   assert.equal(substrate.resolveCalls.length, 1, "only the fence's own resolve runs when the list is empty");
   assert.equal(probes, 0);
   // `sandbox: false` with a list on: the deployment default stays `workspace-write`,
@@ -1617,7 +1617,7 @@ check("without denyReads a change adds no round trip, and an unfenced deployment
     return `d ${CREDS}\n`;
   };
   methodTable(openSubstrate).writeText = async () => ({ version: "v2", operation: "update", before: null, after: "content" });
-  await open.writeText(credsTarget(), "content");
+  await open.writeText(credsTarget(), "content", { createMode: 0o644 });
   assert.equal(openProbes, 0, "an unfenced deployment resolves no list");
   assert.equal(openSubstrate.resolveCalls.length, 0, "and resolves nothing: the fence is off");
 });
@@ -1942,14 +1942,14 @@ check("writeText fences the mutation through checkedTarget before publishing", a
     return { version: "v2", operation: "update" };
   };
   const target = { displayPath: "/home/andy/proj/a.ts", targetKey: FsTargetKey(`${WORKSPACE}\\a.ts`) };
-  const outcome = await fs.writeText(target, "content", undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE });
+  const outcome = await fs.writeText(target, "content", { createMode: 0o644 }, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE });
   assert.equal(outcome.version, "v2");
   // A read-only policy denies before the substrate is ever reached.
   substrate.writeText = async () => {
     throw new Error("must not be reached");
   };
   await assert.rejects(
-    () => fs.writeText(target, "content", undefined, undefined, { mode: "read-only", workspaceRoot: WORKSPACE }),
+    () => fs.writeText(target, "content", { createMode: 0o644 }, undefined, { mode: "read-only", workspaceRoot: WORKSPACE }),
     (error) => /** @type {{ code?: string }} */ (error).code === "FS_SANDBOX_DENIED",
   );
 });
@@ -2094,7 +2094,7 @@ check("linuxOf falls back to the display spelling when the identity is not a dis
   assert.equal(fs.linuxOf({ displayPath: "C:\\x", targetKey: FsTargetKey("C:\\x") }), "C:\\x", "the fallback keeps the display form");
 });
 
-check("a caller abort settles as aborted:true, not as an infrastructure rejection", async () => {
+check("a caller abort rejects during preparation and settles mid-flight as aborted:true", async () => {
   const { executor } = makeExecutor();
   const controller = new AbortController();
   let dispatched = false;
@@ -2104,12 +2104,13 @@ check("a caller abort settles as aborted:true, not as an infrastructure rejectio
       throw new Error("a pre-aborted command must not dispatch");
     },
   });
-  controller.abort(new Error("caller cancelled"));
-  const execution = await executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal }));
-  const result = await execution.result();
-  assert.equal(result.aborted, true, "caller cancellation resolves with aborted: true, like executeOneShot");
-  assert.equal(result.timedOut, false);
-  assert.equal(execution.status, "killed");
+  const reason = new Error("caller cancelled");
+  controller.abort(reason);
+  await assert.rejects(
+    () => executor.execute(spec({ command: "echo hi", workdir: WORKSPACE, timeoutMs: 5000, signal: controller.signal })),
+    (error) => error === reason,
+    "pre-aborted caller cancellation rejects execute() with the caller reason, matching executeOneShot",
+  );
   assert.equal(dispatched, false, "an already-aborted command never reaches the resident");
 
   // Mid-flight cancellation resolves with the same aborted shape.
@@ -2851,7 +2852,7 @@ check("spawnSpec pins the host cwd, WSL_UTF8, and the managed WSLENV translation
   // `spawnSpec` reads only `workdir`/`env` here; its declared parameter is the
   // resolved spec, whose other fields this check deliberately omits.
   const spawnRequest = /** @type {ShellExecSpec} */ (/** @type {unknown} */ ({ workdir: WORKSPACE, env: { DSH_HOME: "C:\\Users\\x" } }));
-  const specified = executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO], 4096, new AbortController().signal);
+  const specified = executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO], new AbortController().signal);
   assert.equal(specified.cwd, "C:\\Windows", "the spawn starts on Windows, not in the Linux workdir");
   assert.equal(specified.env?.WSL_UTF8, "1", "UTF-8 diagnostics are load-bearing for the WSL_E reader");
   assert.equal(
@@ -2875,7 +2876,7 @@ check("a confined one-shot launch carries its environment as bwrap --setenv and 
       env: { DSH_HOME: "C:\\Users\\x", PATH: "/mnt/c/tools/bin:/usr/bin", LD_PRELOAD: "/tmp/x.so" },
     }));
     const argv = ["wsl.exe", "-d", DISTRO, "--cd", "/home/andy/proj", "--exec", "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--", "sh", "-lc", "true"];
-    const specified = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, argv, 4096, new AbortController().signal)));
+    const specified = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, argv, new AbortController().signal)));
     const separator = specified.argv.indexOf("--");
     assert.ok(separator > 0, "the separator survives");
     const setenv = new Map();
@@ -2890,7 +2891,7 @@ check("a confined one-shot launch carries its environment as bwrap --setenv and 
     // An unconfined launch keeps the WSLENV import: there is no bwrap to hand the variables to.
     // It also reads config.forwardEnv from the host process.env (#171 item 5.4), because
     // MY_TOOL_HOME is configured in forwardEnv above and the spec did not declare it.
-    const plain = /** @type {{ env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO, "--exec", "sh", "-lc", "true"], 4096, new AbortController().signal)));
+    const plain = /** @type {{ env?: Record<string, string> } } */ (/** @type {unknown} */ (executor.spawnSpec(spawnRequest, ["wsl.exe", "-d", DISTRO, "--exec", "sh", "-lc", "true"], new AbortController().signal)));
     assert.equal(plain.env?.WSLENV, "NO_COLOR:TERM:PAGER:GIT_PAGER:DSH_HOME/p:MY_TOOL_HOME", "the plain launch imports both base names and configured forwardEnv names");
     assert.equal(plain.env?.MY_TOOL_HOME, "/opt/tool", "the forwarded host value is placed on the unconfined spawn env too");
     // Even when an operator puts LD_PRELOAD or PATH in forwardEnv, a confined
@@ -2901,7 +2902,7 @@ check("a confined one-shot launch carries its environment as bwrap --setenv and 
     for (const key of ["maxSpillBytes", "maxOutputBytes", "timeoutMs", "hostCwd"]) {
       riskConfig[key] = { get: () => (key === "hostCwd" ? "C:\\Windows" : 1024) };
     }
-    const riskSpec = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (riskExec.spawnSpec(spawnRequest, argv, 4096, new AbortController().signal)));
+    const riskSpec = /** @type {{ argv: string[], env?: Record<string, string> } } */ (/** @type {unknown} */ (riskExec.spawnSpec(spawnRequest, argv, new AbortController().signal)));
     const riskSep = riskSpec.argv.indexOf("--");
     const riskSetenv = new Map();
     riskSpec.argv.slice(0, riskSep).forEach((arg, index, all) => { if (arg === "--setenv") riskSetenv.set(String(all[index + 1]), String(all[index + 2])); });
@@ -3513,7 +3514,7 @@ check("every mutation wrapper fences first: a refused target never reaches the s
    */
   /** @type {Array<[string, Mutation, string[]]>} */
   const mutations = [
-    ["writeText", (fs, target, policy) => fs.writeText(target, "x", undefined, undefined, policy), ["writeText"]],
+    ["writeText", (fs, target, policy) => fs.writeText(target, "x", { createMode: 0o644 }, undefined, policy), ["writeText"]],
     ["editText", (fs, target, policy) => fs.editText(target, { oldString: "a", newString: "b", replaceAll: false }, undefined, undefined, policy), ["editText"]],
     ["patchText", (fs, target, policy) => fs.patchText(target, hunks, undefined, undefined, policy), ["patchText"]],
     ["deleteFile", (fs, target, policy) => fs.deleteFile(target, undefined, undefined, policy), ["deleteFile"]],
@@ -3656,12 +3657,12 @@ check("host app.asar read-only operations delegate to LocalFileSystem while muta
     ]);
 
     await assert.rejects(
-      () => fs.writeText(target, "x", undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
+      () => fs.writeText(target, "x", { createMode: 0o644 }, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
       (error) => error instanceof FsError && error.code === "FS_SANDBOX_DENIED",
     );
     const { fs: unconfined } = makeFs({ sandbox: false });
     await assert.rejects(
-      () => unconfined.writeText(target, "x", undefined, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
+      () => unconfined.writeText(target, "x", { createMode: 0o644 }, undefined, { mode: "workspace-write", workspaceRoot: WORKSPACE }),
       (error) => error instanceof FsError && error.code === "FS_IO_ERROR" && /packaged host archive/.test(error.message),
     );
   } finally {

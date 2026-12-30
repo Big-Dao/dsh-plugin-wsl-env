@@ -402,9 +402,13 @@ test("0.4.0 workspaces.environments, checkResources, unavailableDirectories, and
       checked.push(resources);
       return true;
     },
-    async updateEnvironment(/** @type {string} */ environmentId, /** @type {unknown} */ resources) {
-      updatedCalls.push({ environmentId, resources });
+    async updateEnvironment(/** @type {string} */ environmentId, /** @type {unknown} */ resources, /** @type {unknown} */ options) {
+      updatedCalls.push(options === undefined ? { environmentId, resources } : { environmentId, resources, options });
       return { environmentId, resources };
+    },
+    async insideInstallationDirectory(/** @type {string} */ path) {
+      checked.push(["inside", path]);
+      return path === local;
     },
   };
   const origEnvGet = workspaces.environments.getSnapshot;
@@ -452,16 +456,19 @@ test("0.4.0 workspaces.environments, checkResources, unavailableDirectories, and
     const mappedUnavail = workspaces.unavailableDirectories.getSnapshot();
     assert.deepEqual([...mappedUnavail].sort(), [otherWin, remote].sort());
 
-    // updateEnvironment round-trips POSIX -> placeholder -> POSIX.
-    const updated = await workspaces.updateEnvironment("e1", [{ kind: "dir", path: remote }, { kind: "dir", path: `${remote}/extra` }]);
+    // updateEnvironment round-trips POSIX -> placeholder -> POSIX and forwards extra args.
+    const updated = await workspaces.updateEnvironment("e1", [{ kind: "dir", path: remote }, { kind: "dir", path: `${remote}/extra` }], { acceptInstallationDirectory: true });
     assert.deepEqual(updatedCalls, [{
       environmentId: "e1",
       resources: [{ kind: "dir", path: local }, { kind: "dir", path: `${local}\\extra` }],
+      options: { acceptInstallationDirectory: true },
     }]);
     assert.deepEqual(updated, {
       environmentId: "e1",
       resources: [{ kind: "dir", path: remote }, { kind: "dir", path: `${remote}/extra` }],
     });
+    assert.equal(await workspaces.insideInstallationDirectory(remote), true);
+    assert.deepEqual(checked.at(-1), ["inside", local]);
   } finally {
     unsubEnv();
     unsubUnavail();
@@ -677,4 +684,154 @@ test("Gate B: pre-subscribed ui-session-panel mirrors wake and align environment
     undo();
     globalThis.fetch = prevFetch;
   }
+});
+
+test("optional remote:officeKit.render maps placeholder paths (including lazy inject) and preserves Blob and hostId", async () => {
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  const pdfBlob = new Blob(["%PDF-1.4"], { type: "application/pdf" });
+  const rawBlob = new Blob(["raw"], { type: "application/octet-stream" });
+  /** @type {Array<[string, unknown, unknown]>} */
+  const renderCalls = [];
+  const sessions = { list: { getSnapshot: () => ({ byId: { s1: { cwd: local } }, projectionsBySession: {} }), subscribe: () => () => {} } };
+  const files = {
+    async stat() { return { ok: true }; },
+    async readBytes(/** @type {string} */ _sessionId, /** @type {unknown} */ _location) { return { ok: true, value: { absolutePath: `${local}\\a.bin`, data: rawBlob } }; },
+  };
+  const officeKit = {
+    async render(/** @type {string} */ sessionId, /** @type {any} */ location, /** @type {unknown} */ priority) {
+      renderCalls.push([sessionId, location, priority]);
+      return { ok: true, value: { absolutePath: location.hostId ? location.path : `${local}\\doc.docx`, data: pdfBlob } };
+    },
+  };
+  const origRender = officeKit.render;
+  /** @type {Array<() => void>} */
+  const scopeCleanups = [];
+  /** @type {((scope: any) => void) | undefined} */
+  let lazyCallback;
+  let injectedDisposed = false;
+  /** @type {Map<string, any>} */
+  const services = new Map();
+  services.set("sessions", sessions);
+  services.set("remote:workspaceFiles", files);
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => new Response(JSON.stringify({ sessionId: "s1", localPath: local, remoteCwd: remote }), {
+    headers: { "content-type": "application/json" },
+  }));
+  const ctx = {
+    get: (/** @type {string} */ name) => services.get(name),
+    inject: (/** @type {string[]} */ deps, /** @type {(scope: any) => void} */ cb) => {
+      if (deps.includes("remote:officeKit")) lazyCallback = cb;
+      return { dispose: () => { injectedDisposed = true; for (const fn of scopeCleanups.splice(0)) fn(); } };
+    },
+  };
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
+  try {
+    assert.ok(lazyCallback !== undefined, "lazy remote:officeKit inject registered when service mounts later");
+    services.set("remote:officeKit", officeKit);
+    lazyCallback({
+      get: (/** @type {string} */ name) => services.get(name),
+      effect: (/** @type {() => (() => void)} */ fn) => { const d = fn(); if (typeof d === "function") scopeCleanups.push(d); },
+    });
+
+    const hostLoc = { path: `${remote}/doc.docx`, hostId: "wsl-ubuntu" };
+    const hostRes = await officeKit.render("s1", hostLoc, "foreground");
+    assert.equal(hostRes.value.data, pdfBlob);
+    assert.deepEqual(renderCalls[0], ["s1", hostLoc, "foreground"]);
+
+    const localRes = await officeKit.render("s1", { path: `${remote}/doc.docx` }, "background");
+    assert.equal(localRes.value.absolutePath, `${remote}/doc.docx`);
+    assert.equal(localRes.value.data, pdfBlob, "Blob payload survives mapping untouched");
+    assert.deepEqual(renderCalls[1], ["s1", { path: `${local}\\doc.docx` }, "background"]);
+
+    const bytesRes = await files.readBytes("s1", { path: `${remote}/a.bin` });
+    assert.equal(bytesRes.value.absolutePath, `${remote}/a.bin`);
+    assert.equal(bytesRes.value.data, rawBlob, "readBytes Blob payload survives mapping untouched");
+  } finally {
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(injectedDisposed, true, "disposing adapter tears down lazy officeKit inject");
+  assert.equal(officeKit.render, origRender, "lazy officeKit render wrapper is restored on dispose");
+});
+
+test("optional remote:officePreview.open maps placeholder paths (including lazy inject) and preserves hostId and view identity", async () => {
+  const local = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const remote = "/home/you/proj";
+  /** @type {Array<[string, unknown]>} */
+  const openCalls = [];
+  const sessions = { list: { getSnapshot: () => ({ byId: { s1: { cwd: local } }, projectionsBySession: {} }), subscribe: () => () => {} } };
+  const files = { async stat() { return { ok: true }; } };
+  const officePreview = {
+    async *open(/** @type {string} */ sessionId, /** @type {any} */ request) {
+      openCalls.push([sessionId, request]);
+      yield { kind: "stage", stage: "document" };
+      yield { kind: "opened", document: { documentId: "d1" } };
+    },
+  };
+  const origOpen = officePreview.open;
+  /** @type {Array<() => void>} */
+  const scopeCleanups = [];
+  /** @type {((scope: any) => void) | undefined} */
+  let lazyCallback;
+  let injectedDisposed = false;
+  /** @type {Map<string, any>} */
+  const services = new Map();
+  services.set("sessions", sessions);
+  services.set("remote:workspaceFiles", files);
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = /** @type {any} */ (async () => new Response(JSON.stringify({ sessionId: "s1", localPath: local, remoteCwd: remote }), {
+    headers: { "content-type": "application/json" },
+  }));
+  const ctx = {
+    get: (/** @type {string} */ name) => services.get(name),
+    inject: (/** @type {string[]} */ deps, /** @type {(scope: any) => void} */ cb) => {
+      if (deps.includes("remote:officePreview")) {
+        lazyCallback = cb;
+        return { dispose: () => { injectedDisposed = true; for (const fn of scopeCleanups.splice(0)) fn(); } };
+      }
+      return { dispose: () => {} };
+    },
+  };
+  const collect = async (/** @type {AsyncIterable<any>} */ stream) => {
+    /** @type {any[]} */
+    const frames = [];
+    for await (const frame of stream) frames.push(frame);
+    return frames;
+  };
+  const undo = installRemoteWorkspaceDisplay(/** @type {any} */ (ctx));
+  try {
+    assert.ok(lazyCallback !== undefined, "lazy remote:officePreview inject registered when service mounts later");
+    services.set("remote:officePreview", officePreview);
+    lazyCallback({
+      get: (/** @type {string} */ name) => services.get(name),
+      effect: (/** @type {() => (() => void)} */ fn) => { const d = fn(); if (typeof d === "function") scopeCleanups.push(d); },
+    });
+
+    const hostReq = { address: "dsh-resource://file/session/s1/doc.docx?host=wsl-ubuntu", owner: "tab-1", revision: 3, hostId: "wsl-ubuntu", path: `${remote}/doc.docx` };
+    assert.deepEqual(await collect(officePreview.open("s1", hostReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[0], ["s1", hostReq]);
+
+    const localReq = { address: "dsh-resource://file/session/s1/doc.docx", owner: "tab-2", revision: 4, path: `${remote}/doc.docx` };
+    assert.deepEqual(await collect(officePreview.open("s1", localReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[1], ["s1", { ...localReq, path: `${local}\\doc.docx` }]);
+
+    const unmappedReq = { address: "dsh-resource://file/session/s-none/plain.docx", owner: "tab-3", revision: 1, path: "C:\\plain.docx" };
+    assert.deepEqual(await collect(officePreview.open("s-none", unmappedReq)), [
+      { kind: "stage", stage: "document" },
+      { kind: "opened", document: { documentId: "d1" } },
+    ]);
+    assert.deepEqual(openCalls[2], ["s-none", unmappedReq]);
+  } finally {
+    undo();
+    globalThis.fetch = prevFetch;
+  }
+  assert.equal(injectedDisposed, true, "disposing adapter tears down lazy officePreview inject");
+  assert.equal(officePreview.open, origOpen, "lazy officePreview open wrapper is restored on dispose");
 });

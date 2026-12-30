@@ -112,7 +112,7 @@ try {
       "@deepseek-ai/dsh-util-values",
       "@deepseek-ai/dsh-working-directory",
     ]) {
-      assert.equal(manifest.peerDependencies?.[name], ">=0.4.0-rc.1", `${name} must resolve from the host installation`);
+      assert.equal(manifest.peerDependencies?.[name], ">=0.4.1-alpha.1", `${name} must resolve from the host installation`);
     }
   });
 
@@ -263,7 +263,7 @@ try {
 
   check("the package is not suspiciously empty or huge", () => {
     assert.ok(files.length > 100, `expected >100 files, got ${files.length}`);
-    assert.ok(files.length < 400, `expected <400 files, got ${files.length}`);
+    assert.ok(files.length < 450, `expected <450 files, got ${files.length}`);
   });
 
   check("the native agent materializes vendor at build time (never committed) and shipped bytes carry no registry path", () => {

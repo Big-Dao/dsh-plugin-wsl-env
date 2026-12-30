@@ -2807,6 +2807,146 @@ test("the browser display adapter maps 0.4.0 environments, checkResources, unava
   }
 });
 
+test("the browser display adapter maps insideInstallationDirectory and optional remote:officeKit.render / remote:officePreview.open", async () => {
+  const page = await open();
+  try {
+    // Immediate remote:officeKit + remote:officePreview mount + insideInstallationDirectory + updateEnvironment options passthrough.
+    await render(page, {
+      slots: [],
+      workspaceServices: true,
+      officeKit: true,
+      officePreview: true,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const immediate = await page.evaluate(async (remoteCwd) => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const ws = services.workspaces;
+      const office = services["remote:officeKit"];
+      const preview = services["remote:officePreview"];
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const collect = async (/** @type {AsyncIterable<any>} */ stream) => {
+        /** @type {any[]} */
+        const out = [];
+        for await (const frame of stream) out.push(frame);
+        return out;
+      };
+      services.sessions.list.getSnapshot();
+      await Promise.all([
+        office.render("s1", { path: `${remoteCwd}/early.docx` }, "foreground"),
+        collect(preview.open("s1", { address: "a0", owner: "t0", revision: 0, path: `${remoteCwd}/early.docx` })),
+      ]);
+      await wait(15);
+      const insideRemote = await ws.insideInstallationDirectory(remoteCwd);
+      const insidePlain = await ws.insideInstallationDirectory("C:\\plain");
+      const insideOther = await ws.insideInstallationDirectory(123);
+      const updated = await ws.updateEnvironment("e1", [{ kind: "dir", path: remoteCwd }], { acceptInstallationDirectory: true });
+      const hostRes = await office.render("s1", { path: `${remoteCwd}/doc.docx`, hostId: "wsl-ubuntu" }, "foreground");
+      const localRes = await office.render("s1", { path: `${remoteCwd}/doc.docx` }, "background");
+      const unmappedRes = await office.render("s-none", { path: "C:\\plain.docx" }, "foreground");
+      const previewHostFrames = await collect(preview.open("s1", { address: "a1", owner: "t1", revision: 1, hostId: "wsl-ubuntu", path: `${remoteCwd}/doc.docx` }));
+      const previewLocalFrames = await collect(preview.open("s1", { address: "a2", owner: "t2", revision: 2, path: `${remoteCwd}/doc.docx` }));
+      const previewUnmappedFrames = await collect(preview.open("s-none", { address: "a3", owner: "t3", revision: 3, path: "C:\\plain.docx" }));
+      return {
+        insideRemote,
+        insidePlain,
+        insideOther,
+        updated,
+        updatedRecords: e2e.records.updatedEnvironments.slice(),
+        renders: (e2e.records.officeKitRenders ?? []).slice(),
+        previewOpens: (e2e.records.officePreviewOpens ?? []).slice(),
+        previewHostFrames,
+        previewLocalFrames,
+        previewUnmappedFrames,
+        hostIsBlob: hostRes.value.data instanceof Blob,
+        localPath: localRes.value.absolutePath,
+        localIsBlob: localRes.value.data instanceof Blob,
+        unmappedOk: unmappedRes.ok === true,
+      };
+    }, REMOTE_CWD);
+    assert.equal(immediate.insideRemote, true);
+    assert.equal(immediate.insidePlain, false);
+    assert.equal(immediate.insideOther, false);
+    assert.equal(immediate.unmappedOk, true);
+    assert.deepEqual(immediate.updatedRecords.at(-1), {
+      environmentId: "e1",
+      resources: [{ kind: "dir", path: REMOTE_PLACEHOLDER }],
+      options: { acceptInstallationDirectory: true },
+    });
+    assert.equal(immediate.hostIsBlob, true);
+    assert.equal(immediate.localIsBlob, true);
+    assert.equal(immediate.localPath, `${REMOTE_CWD}/doc.docx`);
+    assert.deepEqual(immediate.renders[1]?.location, { path: `${REMOTE_CWD}/doc.docx`, hostId: "wsl-ubuntu" });
+    assert.deepEqual(immediate.renders[2]?.location, { path: `${REMOTE_PLACEHOLDER}\\doc.docx` });
+    assert.deepEqual(immediate.previewOpens[1]?.request, { address: "a1", owner: "t1", revision: 1, hostId: "wsl-ubuntu", path: `${REMOTE_CWD}/doc.docx` });
+    assert.deepEqual(immediate.previewOpens[2]?.request, { address: "a2", owner: "t2", revision: 2, path: `${REMOTE_PLACEHOLDER}\\doc.docx` });
+    assert.deepEqual(immediate.previewOpens[3]?.request, { address: "a3", owner: "t3", revision: 3, path: "C:\\plain.docx" });
+    assert.equal(immediate.previewHostFrames.length, 2);
+    assert.equal(immediate.previewLocalFrames.length, 2);
+    assert.equal(immediate.previewUnmappedFrames.length, 2);
+
+    // Lazy inject branch when remote:officeKit and remote:officePreview mount after the display adapter.
+    await render(page, {
+      slots: [],
+      workspaceServices: true,
+      officeKit: false,
+      officePreview: false,
+      sessions: { s1: { sessionId: "s1", cwd: REMOTE_PLACEHOLDER } },
+    });
+    const lazy = await page.evaluate(async (remoteCwd) => {
+      const e2e = /** @type {any} */ (globalThis).__E2E__;
+      const services = e2e.getServices();
+      const wait = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const collect = async (/** @type {AsyncIterable<any>} */ stream) => {
+        /** @type {any[]} */
+        const out = [];
+        for await (const frame of stream) out.push(frame);
+        return out;
+      };
+      services.sessions.list.getSnapshot();
+      await wait(15);
+      /** @type {any[]} */
+      const calls = [];
+      const late = {
+        async render(/** @type {string} */ sessionId, /** @type {any} */ location, /** @type {unknown} */ priority) {
+          calls.push({ sessionId, location, priority });
+          return { ok: true, value: { absolutePath: location.path, data: new Blob(["ok"]) } };
+        },
+      };
+      e2e.records.officeKitInject(late);
+      e2e.records.officeKitInject(late);
+      e2e.records.officeKitInject({});
+      await late.render("s1", { path: `${remoteCwd}/late.docx` }, "foreground");
+      /** @type {any[]} */
+      const previewCalls = [];
+      const latePreview = {
+        async *open(/** @type {string} */ sessionId, /** @type {any} */ request) {
+          previewCalls.push({ sessionId, request });
+          yield { kind: "opened", document: { documentId: "late-1" } };
+        },
+      };
+      e2e.records.officePreviewInject(latePreview);
+      e2e.records.officePreviewInject(latePreview);
+      e2e.records.officePreviewInject({});
+      const latePreviewFrames = await collect(latePreview.open("s1", { address: "a-late", owner: "t-late", revision: 5, path: `${remoteCwd}/late.docx` }));
+      return {
+        calls,
+        previewCalls,
+        latePreviewFrames,
+        injected: typeof e2e.records.officeKitInject === "function",
+        previewInjected: typeof e2e.records.officePreviewInject === "function",
+      };
+    }, REMOTE_CWD);
+    assert.equal(lazy.injected, true);
+    assert.equal(lazy.previewInjected, true);
+    assert.deepEqual(lazy.calls[0]?.location, { path: `${REMOTE_PLACEHOLDER}\\late.docx` });
+    assert.deepEqual(lazy.previewCalls[0]?.request, { address: "a-late", owner: "t-late", revision: 5, path: `${REMOTE_PLACEHOLDER}\\late.docx` });
+    assert.deepEqual(lazy.latePreviewFrames, [{ kind: "opened", document: { documentId: "late-1" } }]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the sidebar workspace list survives a 60-workspace/80-session burst and pre-subscribed ProjectRow sees zero +1 mismatch", async () => {
   const page = await open();
   /** @type {string[]} */
@@ -3090,6 +3230,139 @@ test("the policy dropdowns stay readable when the system color scheme disagrees 
         }
       }
     }
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser Windows-access choice falls back to ptc when the default preset is chat", async () => {
+  const page = await open();
+  try {
+    await render(page, {
+      slots: ["overlay"],
+      workspaceServices: true,
+      presets: [{ id: "chat", isDefault: true }, { id: "ptc", isDefault: false }],
+      sessions: { s1: { sessionId: "s1", cwd: WSL, blank: true } },
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: "C:\\Users\\you", sessionIds: [] }] },
+    });
+    await page.evaluate((item) => /** @type {any} */ (globalThis).__E2E__.addWorkspace(item), {
+      workspaceId: "w2",
+      path: WSL,
+      sessionIds: ["s1"],
+    });
+    const dialog = page.getByRole("dialog", { name: "选择 WSL 工作区的打开方式" });
+    await dialog.waitFor({ state: "visible" });
+    await dialog.getByRole("button", { name: "Windows 访问（经 9p 共享）" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const recorded = await page.evaluate(() => /** @type {any} */ (globalThis).__E2E__.records.selects);
+    assert.deepEqual(recorded, [["s1", "ptc"]]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("the browser renders permission.confirmation.content WSL notices for Layer A, Layer B, default, and unrelated sessions", async () => {
+  const placeholder = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\project";
+  const page = await open();
+  try {
+    // Session Layer B via mode snapshot.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      sessions: { s1: { sessionId: "s1", cwd: placeholder, retainedBy: { mainView: 1 } } },
+      modeSnapshot: {
+        ok: true, autoRepair: true, policyAvailable: true, repairSeam: { state: "active", reason: "test" },
+        workspaces: [],
+        sessions: [{ sessionId: "s1", type: "wsl-b", workspaceMode: "wsl-b", mismatch: false, repair: { needed: false, targetAvailable: false, state: "none" } }],
+      },
+      permissionProps: { preset: "danger-full-access", target: "session" },
+    });
+    const note = page.locator("[data-wsl-permission-notice]");
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /remote WSL execution host/u);
+
+    // Session Layer A via mode snapshot.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      sessions: { s1: { sessionId: "s1", cwd: WSL, retainedBy: { mainView: 1 } } },
+      modeSnapshot: {
+        ok: true, autoRepair: true, policyAvailable: true, repairSeam: { state: "active", reason: "test" },
+        workspaces: [],
+        sessions: [{ sessionId: "s1", type: "wsl-a", workspaceMode: "wsl-a", mismatch: false, repair: { needed: false, targetAvailable: false, state: "none" } }],
+      },
+      permissionProps: { preset: "danger-full-access", target: "session" },
+    });
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /WSL bwrap confinement and denyReads/u);
+
+    // Session Layer B fallback (no mode entry) and Layer A fallback.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      sessions: { s1: { sessionId: "s1", cwd: placeholder } },
+      permissionProps: { preset: "danger-full-access", target: "session" },
+    });
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /remote WSL execution host/u);
+
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      sessions: { s1: { sessionId: "s1", cwd: WSL } },
+      permissionProps: { preset: "danger-full-access", target: "session" },
+    });
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /WSL bwrap confinement and denyReads/u);
+
+    // Unrelated Windows session renders nothing.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      sessions: { s1: { sessionId: "s1", cwd: "C:\\Users\\you\\proj", retainedBy: { mainView: 1 } } },
+      permissionProps: { preset: "danger-full-access", target: "session" },
+    });
+    assert.equal(await note.count(), 0);
+
+    // Default target with WSL workspace via mode snapshot and via workspaces.list fallback.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      modeSnapshot: {
+        ok: true, autoRepair: true, policyAvailable: true, repairSeam: { state: "active", reason: "test" },
+        workspaces: [{ workspaceId: "w1", title: "wsl", mode: "wsl-a", tags: [], migration: { state: "no-record" }, sessionCount: 0 }],
+        sessions: [],
+      },
+      permissionProps: { preset: "danger-full-access", target: "default" },
+    });
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /includes WSL workspaces/u);
+
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: WSL, sessionIds: [] }] },
+      permissionProps: { preset: "danger-full-access", target: "default" },
+    });
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /includes WSL workspaces/u);
+
+    // Default target with only Windows workspaces renders nothing.
+    await render(page, {
+      locale: "en",
+      slots: ["permissionNotice"],
+      workspaceServices: true,
+      workspaceSnapshot: { phase: "ready", items: [{ workspaceId: "w1", path: "C:\\Users\\you\\proj", sessionIds: [] }] },
+      permissionProps: { preset: "danger-full-access", target: "default" },
+    });
+    assert.equal(await note.count(), 0);
   } finally {
     await page.close();
   }

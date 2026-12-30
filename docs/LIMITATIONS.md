@@ -728,7 +728,7 @@ directories proceed.
 
 ## Layer B remote workspaces
 
-- The pin is `0.4.0-rc.1`. Layer B is the default for new WSL workspaces and
+- The pin is `0.4.1-alpha.1`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
   provides the `exec-host` registry and the `exec-host-policy` routing; the
@@ -837,10 +837,19 @@ directories proceed.
   the Layer B preset (an explicit Layer B pick on a WSL UNC workspace is
   refused). Hiding inapplicable choices requires an upstream picker filter
   seam.
-- **Layer B capabilities wired on DSH `0.4.0-rc.1`**:
+- **Layer B capabilities wired on DSH `0.4.1-alpha.1`**:
   - Background commands and job management (`bash run_in_background` +
     `tool-jobs`) and subagent execution-host inheritance (`subagent` /
-    `subagent_fork`) are supported natively by upstream `0.4.0-rc.1`;
+    `subagent_fork`) are supported natively by upstream `0.4.1-alpha.1`;
+  - Office sidebar previews (`remote:officeKit.render`) and native Office
+    frame-forwarding previews (`remote:officePreview.open`) accept optional
+    `hostId` plus absolute `path` and read bytes through `workspaceFiles`;
+    `client/remote-workspace-display.js` optionally wraps both (including lazy
+    mount) to map placeholder coordinates while keeping `hostId`, view
+    identity, streamed frames, and `Blob` payloads untouched.
+  - `tool-cua` (`@deepseek-ai/dsh-tool-cua`) stays enabled in Layer A
+    `preset-wsl` (matching upstream `standard`) and is explicitly disabled in
+    Layer B `preset-wsl-exec-host`.
   - `wsl_doctor` declares `host: "independent"` and ships inside
     `preset-wsl-exec-host`;
   - `enter_worktree`, `exit_worktree`, and `ctx.worktrees` are bridged for WSL
@@ -942,9 +951,24 @@ directories proceed.
     explicit `hostId`, so `windows-paths` injects mapped-drive guidance only
     for Layer A and suppresses preview-strip fetching/rendering on remote
     sessions.
-- **Capabilities still bounded upstream and fail-closed**: `run_code` (local
-  Windows PTC TS VM) and `load_workspace_dependencies` (Windows host payload).
-  The
+- **`run_code` runs inside the distro through `ptc-runtime-wsl`**: the row
+  wraps the root `ptcRuntime` and starts the upstream Node PTC worker inside
+  the target distro (the distro's own Node, the worker bundle and launcher
+  staged content-addressed under `~/.cache/dsh-wsl/ptc`), confined by the
+  Session policy's `bwrap` profile on Layer A and Layer B; a Layer B
+  `danger-full-access` call still runs inside the daemon's outer profile while
+  `environment-wsl-config` keeps its sandbox on, and `$HOME/.cache/dsh-wsl`
+  is re-bound read-only whenever a writable grant covers it. Limits: the
+  worker needs a usable `bwrap` for confined modes (missing `bwrap` fails
+  closed, as every other confined path does); the distro needs Node (the
+  managed bootstrap can install it); and the row stays inactive, leaving
+  `run_code` refused, when the upstream worker bundle cannot be resolved.
+  Confinement is reported `enforcement: "partial"` like every other WSL
+  `bwrap` profile — WSL interop to Windows is outside it.
+- **Capabilities still bounded upstream and fail-closed**:
+  `load_workspace_dependencies` (Windows host payload), and `run_code`
+  whenever `ptc-runtime-wsl` is not mounted or its worker bundle cannot be
+  resolved. The
   multi-distro/architecture real-desktop matrix remains incomplete.
 - **Third-party plugin tools omitting `ToolDefinition.host` are refused by
   upstream with `HOST_UNSUPPORTED` before policy**: `dsh-plugin-wsl-env` does
@@ -1016,3 +1040,17 @@ directories proceed.
   read intermediate MB progress), while the underlying shared preparation keeps
   running on the Host even if the client disconnects. Changing `electronSource`
   to a mirror still requires editing `cordis.patch.yml` and restarting DSH.
+
+- **0.4.1 permission `Auto` mode and WSL preset visibility:** DSH
+  `0.4.1-alpha.1` runs `Auto` permission mode on top of
+  `danger-full-access + ask`; inside WSL sessions that bypasses `bwrap`
+  confinement and `denyReads` path hiding just as `danger-full-access` does
+  (and WSL interop to Windows remains outside Linux `bwrap` boundaries). The
+  plugin registers its `permission.confirmation.content` notice exclusively on
+  `key: "danger-full-access"` because upstream `auto-review` already owns
+  `key: "auto"` at priority `0` and `ui-slots` rejects duplicate
+  `(key, priority)` entries on keyed slots. Both shipped WSL presets
+  (`wsl-exec-host` and `wsl`) carry `availability: hidden` with neutral
+  environment names because WSL workspaces select them automatically rather
+  than exposing them as top-level task modes; `chat` and `minimal` remain
+  untouched non-workspace modes.

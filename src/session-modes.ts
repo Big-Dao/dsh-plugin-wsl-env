@@ -42,6 +42,7 @@ import {
 } from "./session-modes-state.js";
 import { mountTakeover } from "./service-takeover.js";
 import { workspaceChangesDiagnosticSnapshots } from "./environment-wsl-core.js";
+import { isNonWorkspacePreset } from "./preset-choice.js";
 import type { WorkspaceMigrationEntryState } from "./workspace-migration-state.js";
 
 export const name = "session-modes";
@@ -101,6 +102,7 @@ export interface SessionModeRepairState {
   readonly from?: string;
   readonly at?: string;
   readonly reason?: string;
+  readonly reloadRequired?: boolean;
 }
 
 export interface SessionModesServiceOptions {
@@ -112,7 +114,14 @@ export interface SessionModesServiceOptions {
 interface SessionSummaryView {
   readonly sessionId: string;
   readonly cwd?: string;
-  readonly projections?: { readonly values?: { readonly agentPreset?: unknown } };
+  readonly blank?: unknown;
+  readonly projections?: {
+    readonly values?: {
+      readonly agentPreset?: unknown;
+      readonly agentPresetSelectable?: unknown;
+      readonly sessionListMetadata?: { readonly blank?: unknown };
+    };
+  };
 }
 
 interface SessionHeaderView {
@@ -151,7 +160,7 @@ interface AgentPresetServiceView {
   resolve?(id?: string): Promise<{ readonly id: string; readonly broken?: unknown }>;
   presetForSession?(session: unknown): string | null;
   composedPreset?(ctx: unknown): string | undefined;
-  recompose?(ctx: unknown, id: string): Promise<unknown>;
+  select?(agent: unknown, id: string): Promise<string>;
 }
 
 interface AgentView {
@@ -185,7 +194,7 @@ interface SessionAgentFacadeView {
 
 interface AgentRegistryView {
   get?(sessionId: string): AgentView | undefined;
-  turnBoundaryOf?(session: unknown): { readonly openTurnStartSeq: number | null };
+  turnBoundaryOf?(session: unknown): { readonly openTurnStartSeq: number | null; readonly lastTurn?: number };
 }
 
 interface AccessPolicyView {
@@ -204,6 +213,18 @@ interface WorkspaceMigrationView {
 
 interface RemoteAccessView {
   allows?(resource: { readonly kind: "workspace"; readonly id: string }): boolean;
+}
+
+function isUnrecordedImportedSession(input: {
+  readonly projected: unknown;
+  readonly headerPreset: string | undefined;
+  readonly selectable: unknown;
+  readonly blank: unknown;
+}): boolean {
+  return input.projected === null
+    && input.headerPreset === undefined
+    && input.selectable === true
+    && input.blank === false;
 }
 
 /**
@@ -256,8 +277,13 @@ export class SessionModesService {
     const fallbackHost = typeof defaultId === "string"
       && defaultId !== wslPresetId
       && defaultId !== WSL_EXEC_HOST_PRESET
+      && !isNonWorkspacePreset(defaultId)
       ? defaultId
-      : "standard";
+      : "ptc";
+    const policyHost = policy?.hostPresetId();
+    const hostPresetId = policyHost !== undefined && !isNonWorkspacePreset(policyHost) ? policyHost : fallbackHost;
+    const hostPresetIds = [...new Set([hostPresetId, "ptc", "standard", "cordis"])]
+      .filter((id) => id.length > 0 && id !== wslPresetId && id !== WSL_EXEC_HOST_PRESET && !isNonWorkspacePreset(id));
     return {
       policyAvailable: policy !== undefined,
       access: {
@@ -265,7 +291,8 @@ export class SessionModesService {
         wslWindowsWorkspaces: policy?.wslWindowsWorkspaces() ?? [],
         wslPresetId,
         wslExecHostPresetId: WSL_EXEC_HOST_PRESET,
-        hostPresetId: policy?.hostPresetId() ?? fallbackHost,
+        hostPresetId,
+        hostPresetIds,
       },
     };
   }
@@ -396,10 +423,22 @@ export class SessionModesService {
       const header = headers.get(item.sessionId);
       const cwd = item.cwd ?? header?.cwd;
       const projected = item.projections?.values?.agentPreset;
-      const preset = typeof projected === "string"
-        ? projected
-        : projected === null ? defaultId : header?.agentPreset ?? defaultId;
-      let decision = classifySessionMode({ cwd, currentPreset: preset, access });
+      const selectable = item.projections?.values?.agentPresetSelectable;
+      const blank = item.projections?.values?.sessionListMetadata?.blank ?? item.blank;
+      const unrecordedImported = isUnrecordedImportedSession({
+        projected,
+        headerPreset: header?.agentPreset,
+        selectable,
+        blank,
+      });
+      const preset = unrecordedImported
+        ? undefined
+        : typeof projected === "string"
+          ? projected
+          : projected === null ? defaultId : header?.agentPreset ?? defaultId;
+      let decision = unrecordedImported
+        ? { type: "unknown" as const, repairNeeded: false }
+        : classifySessionMode({ cwd, currentPreset: preset, access });
       // Without the shared access policy neither the host preset id nor the
       // access exceptions are known, so a repair cannot be promised. B
       // placeholder detection is pure, so its type survives; every A/host
@@ -422,6 +461,14 @@ export class SessionModesService {
         && this.targetAvailable(target, officialBundleAvailable);
       let repair: SessionModesSession["repair"];
       if (decision.repairNeeded && target !== undefined) {
+        const live = this.service<AgentRegistryView>("agents")?.get?.(item.sessionId);
+        const liveComposed = live !== undefined
+          ? this.service<AgentPresetServiceView>("agentPresets")?.composedPreset?.(live.ctx)
+          : undefined;
+        const liveLocked = live !== undefined
+          && targetId !== undefined
+          && liveComposed !== targetId
+          && selectable === false;
         if (!targetAvailable) {
           const brokenDetail = this.unavailableReasons.get(target);
           repair = {
@@ -444,6 +491,14 @@ export class SessionModesService {
             from: audit.fromPreset,
             at: audit.updatedAt,
             ...(audit.reason === undefined ? {} : { reason: audit.reason }),
+            ...(audit.reloadRequired === true ? { reloadRequired: true } : {}),
+          };
+        } else if (liveLocked) {
+          repair = {
+            needed: true, target, targetAvailable, state: "failed",
+            reloadRequired: true,
+            ...(header?.agentPreset === undefined ? {} : { from: header.agentPreset }),
+            reason: "this session already started a turn under its previous preset and is locked in memory; reopen it or restart DSH to apply the pre-mount repair",
           };
         } else {
           repair = {
@@ -598,6 +653,15 @@ export class SessionModesService {
     if (!policyAvailable) return next.call(ownerThis, ...args);
     const defaultId = this.defaultPresetId();
     const projected = values.agentPreset;
+    const meta = values.sessionListMetadata as { readonly blank?: unknown } | undefined;
+    if (isUnrecordedImportedSession({
+      projected,
+      headerPreset: observation.header.agentPreset,
+      selectable: values.agentPresetSelectable,
+      blank: meta?.blank,
+    })) {
+      return next.call(ownerThis, ...args);
+    }
     const current = typeof projected === "string"
       ? projected
       : projected === null ? defaultId : observation.header.agentPreset ?? defaultId;
@@ -679,6 +743,8 @@ export class SessionModesService {
     if (!policyAvailable || !this.config.repairLegacySessions) return;
     const presets = this.service<AgentPresetServiceView>("agentPresets");
     const recordedRaw = presets?.presetForSession?.(session);
+    const boundary = this.service<AgentRegistryView>("agents")?.turnBoundaryOf?.(session);
+    if (recordedRaw === null && header.agentPreset === undefined && (boundary?.lastTurn ?? 0) > 0) return;
     const recorded = typeof recordedRaw === "string" ? recordedRaw : header.agentPreset ?? presets?.defaultId;
     if (recorded === undefined) return;
     const decision = classifySessionMode({ cwd: header.cwd, currentPreset: recorded, access });
@@ -688,27 +754,40 @@ export class SessionModesService {
     const target = targetPresetId(mode, access);
     if (target === undefined) return;
     let composed = presets?.composedPreset?.(agent.ctx);
+    let recordedBySelect = false;
     if (composed !== target) {
       const agents = this.service<AgentRegistryView>("agents");
       const boundary = agents?.turnBoundaryOf?.(session);
       if (boundary === undefined || boundary.openTurnStartSeq !== null) return;
-      if (typeof presets?.recompose !== "function") return;
+      if (typeof presets?.select !== "function") return;
       try {
-        await presets.recompose(agent.ctx, target);
-        composed = target;
+        const selected = await presets.select(agent, target);
+        composed = typeof selected === "string" && selected.length > 0 ? selected : target;
+        recordedBySelect = true;
       } catch (error) {
-        this.warn(`recompose failed for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+        const code = (error as { code?: unknown } | null)?.code;
+        if (code === "agent-preset/locked") {
+          const lockedError = new Error(
+            "this session already started a turn under its previous preset and is locked in memory; reopen it or restart DSH to apply the pre-mount repair",
+          );
+          this.warn(`select locked for ${header.id}: ${lockedError.message}`);
+          this.recordFailure(header.id, target, recorded, mode, lockedError, true);
+          return;
+        }
+        this.warn(`select failed for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
         this.recordFailure(header.id, target, recorded, mode, error);
         return;
       }
     }
     if (composed !== target) return;
-    try {
-      session.append?.("agent-preset/selected", { agentPreset: target });
-    } catch (error) {
-      this.warn(`could not append the preset selection for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
-      this.recordFailure(header.id, target, recorded, mode, error);
-      return;
+    if (!recordedBySelect) {
+      try {
+        session.append?.("agent-preset/selected", { agentPreset: target });
+      } catch (error) {
+        this.warn(`could not append the preset selection for ${header.id}: ${error instanceof Error ? error.message : String(error)}`);
+        this.recordFailure(header.id, target, recorded, mode, error);
+        return;
+      }
     }
     try {
       recordSessionModeConversion(this.auditPath, {
@@ -730,6 +809,7 @@ export class SessionModesService {
     fromPreset: string,
     mode: RepairTarget,
     error: unknown,
+    reloadRequired = false,
   ): void {
     try {
       recordSessionModeConversion(this.auditPath, {
@@ -739,6 +819,7 @@ export class SessionModesService {
         mode,
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),
+        ...(reloadRequired ? { reloadRequired: true } : {}),
         updatedAt: this.now().toISOString(),
       });
     } catch {

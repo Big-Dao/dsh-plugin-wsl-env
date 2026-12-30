@@ -224,7 +224,7 @@ test("apply provides the snapshot service and defers while an outgoing row holds
  * A fake session-controller facade whose resolve path actually consults
  * `presetForObservation`, so the repair seam is proven by the composed preset
  * rather than by a helper called directly.
- * @param {{ cwd?: string, headerPreset?: string, currentPreset?: string, autoRepair?: boolean, access?: boolean, officialBundleAvailable?: boolean, recomposeThrows?: boolean, appendThrows?: boolean }} [options]
+ * @param {{ cwd?: string, headerPreset?: string, currentPreset?: string, autoRepair?: boolean, access?: boolean, officialBundleAvailable?: boolean, selectThrows?: boolean | string, appendThrows?: boolean }} [options]
  */
 const makeRepairHarness = ({
   cwd = B,
@@ -233,7 +233,7 @@ const makeRepairHarness = ({
   autoRepair = true,
   access = true,
   officialBundleAvailable = true,
-  recomposeThrows = false,
+  selectThrows = false,
   appendThrows = false,
 } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "session-mode-repair-"));
@@ -299,10 +299,16 @@ const makeRepairHarness = ({
       resolve: async (/** @type {string | undefined} */ id) => ({ id }),
       presetForSession: () => recorded,
       composedPreset: () => composed,
-      recompose: async (/** @type {unknown} */ _ctx, /** @type {string} */ id) => {
-        if (recomposeThrows) throw new Error("recompose refused");
+      select: async (/** @type {any} */ targetAgent, /** @type {string} */ id) => {
+        if (selectThrows === "locked") {
+          const locked = /** @type {Error & { code?: string }} */ (new Error("This session has already started"));
+          locked.code = "agent-preset/locked";
+          throw locked;
+        }
+        if (selectThrows) throw new Error("select refused");
         composed = id;
-        return { id };
+        targetAgent.session.append("agent-preset/selected", { agentPreset: id });
+        return id;
       },
     },
     agents: {
@@ -430,14 +436,14 @@ test("resolveObservedAgent composes the target before mount through the observat
   }
 });
 
-test("an already-live idle agent is recomposed to the target and logged once", async () => {
+test("an already-live idle agent is switched via select and logged once without duplicate append", async () => {
   const h = makeRepairHarness();
   try {
     await h.service.prepare();
     h.setLive(true);
     const result = await h.facade.resolveAgent("s1");
     assert.equal(result.error, undefined);
-    assert.equal(h.composed(), "wsl-exec-host", "the live agent is recomposed");
+    assert.equal(h.composed(), "wsl-exec-host", "the live agent is switched via select");
     assert.equal(h.recorded(), "wsl-exec-host");
     assert.deepEqual(h.events, [["agent-preset/selected", { agentPreset: "wsl-exec-host" }]]);
   } finally {
@@ -606,8 +612,8 @@ for (const kind of /** @type {const} */ (["agent", "observed"])) {
     }
   });
 
-  test(`${kind} resolve still opens when recompose throws and records a failed audit`, async () => {
-    const h = makeRepairHarness({ recomposeThrows: true });
+  test(`${kind} resolve still opens when select throws and records a failed audit`, async () => {
+    const h = makeRepairHarness({ selectThrows: true });
     try {
       await h.service.prepare();
       h.setLive(true);
@@ -616,7 +622,25 @@ for (const kind of /** @type {const} */ (["agent", "observed"])) {
       assert.equal(h.composed(), "standard", "the agent keeps its current valid preset");
       assert.equal(h.recorded(), "standard");
       assert.equal(h.events.length, 0);
-      assertFailedAudit(h, /recompose refused/u);
+      assertFailedAudit(h, /select refused/u);
+      assert.equal(isSessionRepairActive("s1"), false);
+    } finally {
+      h.service.dispose();
+      rmSync(h.root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${kind} resolve records an actionable audit when select throws agent-preset/locked`, async () => {
+    const h = makeRepairHarness({ selectThrows: "locked" });
+    try {
+      await h.service.prepare();
+      h.setLive(true);
+      const result = await resolveSeam(h, kind);
+      assert.equal(result.error, undefined, "the session still opens");
+      assert.equal(h.composed(), "standard");
+      assert.equal(h.recorded(), "standard");
+      assert.equal(h.events.length, 0);
+      assertFailedAudit(h, /locked in memory/u);
       assert.equal(isSessionRepairActive("s1"), false);
     } finally {
       h.service.dispose();
@@ -858,5 +882,121 @@ test("snapshot surfaces changeCaptureError when workspaceChanges recorded a fail
   } finally {
     reportWorkspaceChangesDiagnostic("legacy-a", "record-appended");
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("legacy standard and cordis sessions are classified as host on Windows and legacy-wsl-b on placeholders when defaultId is ptc", async () => {
+  const { root } = harness();
+  const winDir = "C:\\Users\\you\\proj";
+  try {
+    /** @type {Record<string, any>} */
+    const services = {
+      workspaceRegistry: {
+        list: () => [
+          { id: "ws-win", title: "Win project", defaultEnvironmentId: "env-win", sessionIds: ["w-std", "w-cordis"] },
+          { id: "ws-b", title: "B project", defaultEnvironmentId: "env-b", sessionIds: ["s-std", "s-cordis"] },
+        ],
+        environments: { get: (/** @type {string} */ id) => ({ resources: [{ path: id === "env-win" ? winDir : B }] }) },
+      },
+      workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+      sessionController: {
+        list: async () => ({
+          items: [
+            summary("w-std", winDir, "standard"),
+            summary("w-cordis", winDir, "cordis"),
+            summary("s-std", B, "standard"),
+            summary("s-cordis", B, "cordis"),
+          ],
+        }),
+      },
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: "w-std", cwd: winDir, agentPreset: "standard" } },
+          { header: { id: "w-cordis", cwd: winDir, agentPreset: "cordis" } },
+          { header: { id: "s-std", cwd: B, agentPreset: "standard" } },
+          { header: { id: "s-cordis", cwd: B, agentPreset: "cordis" } },
+        ],
+      },
+      agentPresets: { defaultId: "ptc", resolve: async (/** @type {string | undefined} */ id) => ({ id }) },
+      wslAccessPolicy: { windowsWorkspaces: () => [], wslWindowsWorkspaces: () => [], wslPresetId: () => "wsl", hostPresetId: () => "ptc" },
+    };
+    const svc = new SessionModesService(
+      /** @type {any} */ ({ get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } }),
+      { repairLegacySessions: false },
+      { auditPath: join(root, "audit.json"), now: () => new Date("2026-12-29T00:00:00.000Z"), availabilityTtlMs: 0 },
+    );
+    const snapshot = await svc.snapshot();
+    assert.equal(snapshot.sessions.find((entry) => entry.sessionId === "w-std")?.type, "windows");
+    assert.equal(snapshot.sessions.find((entry) => entry.sessionId === "w-cordis")?.type, "windows");
+    const stdB = snapshot.sessions.find((entry) => entry.sessionId === "s-std");
+    const cordisB = snapshot.sessions.find((entry) => entry.sessionId === "s-cordis");
+    assert.equal(stdB?.type, "legacy-wsl-b");
+    assert.equal(stdB?.repair.needed, true);
+    assert.equal(cordisB?.type, "legacy-wsl-b");
+    assert.equal(cordisB?.repair.needed, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unrecorded imported sessions stay unknown without repair and locked failures set reloadRequired", async () => {
+  const { root } = harness();
+  try {
+    const importedSummary = {
+      sessionId: "imp-1",
+      cwd: B,
+      projections: { values: { agentPreset: null, agentPresetSelectable: true, sessionListMetadata: { blank: false } } },
+    };
+    const lockedSummary = {
+      sessionId: "lock-1",
+      cwd: B,
+      projections: { values: { agentPreset: "standard", agentPresetSelectable: false, sessionListMetadata: { blank: false } } },
+    };
+    const liveAgent = { id: "lock-1", ctx: { tag: "live" } };
+    /** @type {Record<string, any>} */
+    const services = {
+      workspaceRegistry: { list: () => [], environments: { get: () => undefined } },
+      workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+      sessionController: { list: async () => ({ items: [importedSummary, lockedSummary] }) },
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: "imp-1", cwd: B } },
+          { header: { id: "lock-1", cwd: B, agentPreset: "standard" } },
+        ],
+      },
+      agentPresets: {
+        defaultId: "ptc",
+        resolve: async (/** @type {string | undefined} */ id) => ({ id }),
+        composedPreset: () => "standard",
+      },
+      agents: { get: (/** @type {string} */ id) => (id === "lock-1" ? liveAgent : undefined) },
+      wslAccessPolicy: { windowsWorkspaces: () => [], wslWindowsWorkspaces: () => [], wslPresetId: () => "wsl", hostPresetId: () => "ptc" },
+    };
+    const svc = new SessionModesService(
+      /** @type {any} */ ({ get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } }),
+      { repairLegacySessions: true },
+      { auditPath: join(root, "audit.json"), now: () => new Date("2026-12-30T00:00:00.000Z"), availabilityTtlMs: 0 },
+    );
+    const snapshot = await svc.snapshot();
+    const imp = snapshot.sessions.find((entry) => entry.sessionId === "imp-1");
+    assert.equal(imp?.type, "unknown");
+    assert.equal(imp?.repair.needed, false);
+    const locked = snapshot.sessions.find((entry) => entry.sessionId === "lock-1");
+    assert.equal(locked?.repair.state, "failed");
+    assert.equal(locked?.repair.reloadRequired, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  const h = makeRepairHarness({ selectThrows: "locked" });
+  try {
+    await h.service.prepare();
+    h.setLive(true);
+    await resolveSeam(h, "agent");
+    const entry = readSessionModeConversions(h.auditPath)?.entries.s1;
+    assert.equal(entry?.reloadRequired, true);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
   }
 });

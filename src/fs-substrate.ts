@@ -54,6 +54,49 @@ function toInfo({ version, type, size }: { version: string, type: string, size: 
 }
 
 /**
+ * Validate the required full-file write options (`createMode` and optional
+ * `expected` guard), mirroring upstream `@deepseek-ai/dsh-util-file-operations`.
+ *
+ * @param displayPath - caller-facing path used in the refusal message.
+ * @param options - untrusted options argument received on `writeText` / `writeBytes`.
+ * @returns validated creation mode and optional guard.
+ */
+function requireWriteOptions(
+  displayPath: string,
+  options: unknown,
+): { createMode: number, expected?: { kind: "createIfAbsent" } | { kind: "replaceIfVersion", version: string } } {
+  const invalid = () => new FsCodedError(
+    `cannot write "${displayPath}": set createMode to an integer from 0o000 through 0o777 and put the write guard in options.expected`,
+    "FS_INVALID_ARGUMENT",
+  );
+  if (typeof options !== "object" || options === null || Array.isArray(options) || !("createMode" in options)) {
+    throw invalid();
+  }
+  const record = options as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "createMode" && key !== "expected")) throw invalid();
+  const createMode = record.createMode;
+  if (typeof createMode !== "number" || !Number.isInteger(createMode) || createMode < 0o000 || createMode > 0o777) {
+    throw invalid();
+  }
+  const guard = "expected" in record ? record.expected : undefined;
+  if (guard === undefined) return { createMode };
+  if (typeof guard !== "object" || guard === null || Array.isArray(guard) || !("kind" in guard)) throw invalid();
+  const guardRecord = guard as Record<string, unknown>;
+  if (guardRecord.kind === "createIfAbsent" && Object.keys(guardRecord).length === 1) {
+    return { createMode, expected: { kind: "createIfAbsent" } };
+  }
+  if (
+    guardRecord.kind === "replaceIfVersion"
+    && "version" in guardRecord
+    && typeof guardRecord.version === "string"
+    && Object.keys(guardRecord).length === 2
+  ) {
+    return { createMode, expected: { kind: "replaceIfVersion", version: guardRecord.version } };
+  }
+  throw invalid();
+}
+
+/**
  * One distro's provider-shaped filesystem face.
  */
 export class AgentSubstrate {
@@ -241,12 +284,14 @@ export class AgentSubstrate {
    *
    * @param target - the resolved target.
    * @param content - the full new file content.
-   * @param expected - the write intent.
+   * @param options - creation mode for new files and optional write guard.
    * @param signal - cancels the write.
    * @param policy - the resolved policy this write was fenced with; selects
    *   the confined resident when stage-two routing is wired.
    */
-  async writeText(target: ResolvedTarget, content: string, expected: { kind: string, version?: string } | undefined, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ operation: string, version: string, before: string | null, after: string }> {
+  async writeText(target: ResolvedTarget, content: string, options: { createMode: number, expected?: { kind: string, version?: string } }, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ operation: string, version: string, before: string | null, after: string }> {
+    const validated = requireWriteOptions(target.displayPath, options);
+    const expected = validated.expected;
     const mutationAgent = await this.mutationAgent(policy);
     return this.lock(target.targetKey, async () => {
       const linuxPath = this.linuxOf(target);
@@ -267,7 +312,8 @@ export class AgentSubstrate {
           ? await this.fs.readTextForDiff(target, this.diffBasisMaxBytes, signal, existing)
           : null;
       await this.fs.writeFileAtomic(linuxPath, content, {
-        mode: existing?.mode,
+        mode: existing ? existing.mode & 0o777 : undefined,
+        createMode: existing ? undefined : validated.createMode,
         createIfAbsent: expected?.kind === "createIfAbsent" ? { displayPath: target.displayPath } : undefined,
         expectedVersion: expected?.kind === "replaceIfVersion" ? expected.version : undefined,
         signal,
@@ -294,12 +340,14 @@ export class AgentSubstrate {
    *
    * @param target - the resolved target.
    * @param data - the exact bytes to store.
-   * @param expected - the write intent.
+   * @param options - creation mode for new files and optional write guard.
    * @param signal - cancels the write.
    * @param policy - the resolved policy this write was fenced with; selects
    *   the confined resident when stage-two routing is wired.
    */
-  async writeBytes(target: ResolvedTarget, data: Uint8Array, expected: { kind: string, version?: string } | undefined, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ operation: string, version: string }> {
+  async writeBytes(target: ResolvedTarget, data: Uint8Array, options: { createMode: number, expected?: { kind: string, version?: string } }, signal?: AbortSignal, policy?: { mode: string, workspaceRoot: string, sessionId?: string } | undefined): Promise<{ operation: string, version: string }> {
+    const validated = requireWriteOptions(target.displayPath, options);
+    const expected = validated.expected;
     const mutationAgent = await this.mutationAgent(policy);
     return this.lock(target.targetKey, async () => {
       const linuxPath = this.linuxOf(target);
@@ -316,7 +364,8 @@ export class AgentSubstrate {
         throw new FsCodedError(`cannot overwrite existing "${target.displayPath}" without reading it first`, "FS_NOT_OBSERVED");
       }
       await this.fs.writeFileAtomic(linuxPath, data, {
-        mode: existing?.mode,
+        mode: existing ? existing.mode & 0o777 : undefined,
+        createMode: existing ? undefined : validated.createMode,
         createIfAbsent: expected?.kind === "createIfAbsent" ? { displayPath: target.displayPath } : undefined,
         expectedVersion: expected?.kind === "replaceIfVersion" ? expected.version : undefined,
         signal,

@@ -253,21 +253,21 @@ checks.push(["the per-target lock serializes concurrent mutations FIFO and a fai
     const target = await targetOf(sub, p);
     /** @type {string[]} */
     const order = [];
-    const first = sub.writeText(target, "one\n", undefined, undefined).then(() => order.push("first"));
+    const first = sub.writeText(target, "one\n", { createMode: 0o644 }, undefined).then(() => order.push("first"));
     // Walk past the first holder before the second runs.
     await new Promise((r) => setImmediate(r));
-    const second = sub.writeText(target, "two\n", undefined, undefined).then(() => order.push("second"));
+    const second = sub.writeText(target, "two\n", { createMode: 0o644 }, undefined).then(() => order.push("second"));
     await Promise.all([first, second]);
     assert.deepEqual(order, ["first", "second"], "the contended target serializes in queue order");
     assert.equal(readFileSync(p, "utf8"), "two\n", "the second write lands last, byte-true");
 
     // A rejecting holder must not poison the next in line: the tail swallows.
-    const failing = sub.writeText(target, "x\n", undefined, undefined).then(
+    const failing = sub.writeText(target, "x\n", { createMode: 0o644 }, undefined).then(
       () => order.push("failing-resolved"),
       () => order.push("failing-rejected"),
     );
     await new Promise((r) => setImmediate(r));
-    const after = sub.writeText(target, "three\n", undefined, undefined).then(() => order.push("after"));
+    const after = sub.writeText(target, "three\n", { createMode: 0o644 }, undefined).then(() => order.push("after"));
     await Promise.all([failing, after]);
     assert.ok(order.includes("after"), "the lock outlives a rejecting holder");
     assert.equal(readFileSync(p, "utf8"), "three\n");
@@ -289,7 +289,7 @@ checks.push(["editText losing its file after a read is stale, not missing", asyn
   await substrate(async (sub, root) => {
     const p = join(root, "doomed.txt");
     const target = await targetOf(sub, p);
-    const created = await sub.writeText(target, "one\n", undefined);
+    const created = await sub.writeText(target, "one\n", { createMode: 0o644 });
     rmSync(p);
     await assert.rejects(
       sub.editText(target, { oldString: "one", newString: "two" }, { version: created.version }),
@@ -302,13 +302,13 @@ checks.push(["editText losing its file after a read is stale, not missing", asyn
 checks.push(["writeText creates and updates with the peer's outcome shape", async () => {
   await substrate(async (sub, root) => {
     const target = await targetOf(sub, join(root, "a.txt"));
-    const created = await sub.writeText(target, "alpha\r\n", undefined);
+    const created = await sub.writeText(target, "alpha\r\n", { createMode: 0o644 });
     assert.equal(created.operation, "create");
     assert.equal(created.before, null);
     assert.equal(created.after, "alpha\n", "the outcome's after is LF-normalized");
     assert.ok(created.version.length > 0);
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "alpha\r\n", "the file keeps the written bytes");
-    const updated = await sub.writeText(target, "beta\n", undefined);
+    const updated = await sub.writeText(target, "beta\n", { createMode: 0o644 });
     assert.equal(updated.operation, "update");
     assert.equal(updated.before, "alpha\n", "the diff basis is the LF-normalized old text");
     assert.equal(updated.after, "beta\n");
@@ -318,7 +318,7 @@ checks.push(["writeText creates and updates with the peer's outcome shape", asyn
 checks.push(["an overwrite reads the target's stat once for the guard and the diff basis", async () => {
   await substrate(async (sub, root) => {
     const target = await targetOf(sub, join(root, "one-stat.txt"));
-    await sub.writeText(target, "one\n", undefined);
+    await sub.writeText(target, "one\n", { createMode: 0o644 });
     /**
      * Count the substrate's stat round trips. `writeText` needs one for the
      * guard and one after the write (the published version); the diff basis
@@ -333,7 +333,7 @@ checks.push(["an overwrite reads the target's stat once for the guard and the di
       return real(path, options);
     };
     try {
-      const updated = await sub.writeText(target, "two\n", undefined);
+      const updated = await sub.writeText(target, "two\n", { createMode: 0o644 });
       assert.equal(updated.operation, "update");
       assert.equal(calls, 2, "one guard stat plus the post-write stat; the basis reused the first");
     } finally {
@@ -345,15 +345,15 @@ checks.push(["an overwrite reads the target's stat once for the guard and the di
 checks.push(["writeText forwards the guard: stale versions and unread files are refused", async () => {
   await substrate(async (sub, root) => {
     const target = await targetOf(sub, join(root, "a.txt"));
-    const first = await sub.writeText(target, "one\n", undefined);
+    const first = await sub.writeText(target, "one\n", { createMode: 0o644 });
     await assert.rejects(
-      sub.writeText(target, "two\n", { kind: "replaceIfVersion", version: "bogus" }),
+      sub.writeText(target, "two\n", { createMode: 0o644, expected: { kind: "replaceIfVersion", version: "bogus" } }),
       (error) => codeOf(error) === "FS_STALE_VERSION" && /changed since it was read/.test(/** @type {Error} */ (error).message),
     );
-    const again = await sub.writeText(target, "two\n", { kind: "replaceIfVersion", version: first.version });
+    const again = await sub.writeText(target, "two\n", { createMode: 0o644, expected: { kind: "replaceIfVersion", version: first.version } });
     assert.equal(again.operation, "update");
     await assert.rejects(
-      sub.writeText(target, "three\n", { kind: "createIfAbsent" }),
+      sub.writeText(target, "three\n", { createMode: 0o644, expected: { kind: "createIfAbsent" } }),
       (error) => codeOf(error) === "FS_NOT_OBSERVED" && /without reading it first/.test(/** @type {Error} */ (error).message),
     );
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "two\n");
@@ -364,7 +364,7 @@ checks.push(["writeText refuses a directory target with the peer's code", async 
   await substrate(async (sub, root) => {
     mkdirSync(join(root, "adir"));
     const target = await targetOf(sub, join(root, "adir"));
-    await assert.rejects(sub.writeText(target, "x\n", undefined), (error) => codeOf(error) === "FS_NOT_REGULAR_FILE");
+    await assert.rejects(sub.writeText(target, "x\n", { createMode: 0o644 }), (error) => codeOf(error) === "FS_NOT_REGULAR_FILE");
   });
 }]);
 
@@ -373,11 +373,11 @@ checks.push(["writeBytes stores exact bytes with the peer's outcome shape", asyn
     const path = join(root, "blob.bin");
     const target = await targetOf(sub, path);
     const bytes = new Uint8Array([0x00, 0xff, 0x0a, 0x41, 0x80]);
-    const created = await sub.writeBytes(target, bytes, undefined);
+    const created = await sub.writeBytes(target, bytes, { createMode: 0o644 });
     assert.equal(created.operation, "create");
     assert.ok(created.version.length > 0);
     assert.deepEqual(Array.from(readFileSync(path)), Array.from(bytes), "NUL and high bytes survive verbatim");
-    const updated = await sub.writeBytes(target, new Uint8Array([0x42]), undefined);
+    const updated = await sub.writeBytes(target, new Uint8Array([0x42]), { createMode: 0o644 });
     assert.equal(updated.operation, "update");
     assert.notEqual(updated.version, created.version);
     assert.deepEqual(Array.from(readFileSync(path)), [0x42]);
@@ -388,21 +388,21 @@ checks.push(["writeBytes forwards the guard: stale versions and unread files are
   await substrate(async (sub, root) => {
     const path = join(root, "guarded.bin");
     const target = await targetOf(sub, path);
-    const first = await sub.writeBytes(target, new Uint8Array([1]), undefined);
+    const first = await sub.writeBytes(target, new Uint8Array([1]), { createMode: 0o644 });
     await assert.rejects(
-      sub.writeBytes(target, new Uint8Array([2]), { kind: "replaceIfVersion", version: "bogus" }),
+      sub.writeBytes(target, new Uint8Array([2]), { createMode: 0o644, expected: { kind: "replaceIfVersion", version: "bogus" } }),
       (error) => codeOf(error) === "FS_STALE_VERSION" && /changed since it was read/.test(/** @type {Error} */ (error).message),
     );
-    const again = await sub.writeBytes(target, new Uint8Array([2]), { kind: "replaceIfVersion", version: first.version });
+    const again = await sub.writeBytes(target, new Uint8Array([2]), { createMode: 0o644, expected: { kind: "replaceIfVersion", version: first.version } });
     assert.equal(again.operation, "update");
     await assert.rejects(
-      sub.writeBytes(target, new Uint8Array([3]), { kind: "createIfAbsent" }),
+      sub.writeBytes(target, new Uint8Array([3]), { createMode: 0o644, expected: { kind: "createIfAbsent" } }),
       (error) => codeOf(error) === "FS_NOT_OBSERVED" && /without reading it first/.test(/** @type {Error} */ (error).message),
     );
     assert.deepEqual(Array.from(readFileSync(path)), [2], "the refused writes left the last good bytes");
     rmSync(path);
     await assert.rejects(
-      sub.writeBytes(target, new Uint8Array([4]), { kind: "replaceIfVersion", version: again.version }),
+      sub.writeBytes(target, new Uint8Array([4]), { createMode: 0o644, expected: { kind: "replaceIfVersion", version: again.version } }),
       (error) => codeOf(error) === "FS_STALE_VERSION" && /no longer exists/.test(/** @type {Error} */ (error).message),
     );
   });
@@ -412,7 +412,7 @@ checks.push(["writeBytes refuses a directory target with the peer's code", async
   await substrate(async (sub, root) => {
     mkdirSync(join(root, "bdir"));
     const target = await targetOf(sub, join(root, "bdir"));
-    await assert.rejects(sub.writeBytes(target, new Uint8Array([0]), undefined), (error) => codeOf(error) === "FS_NOT_REGULAR_FILE");
+    await assert.rejects(sub.writeBytes(target, new Uint8Array([0]), { createMode: 0o644 }), (error) => codeOf(error) === "FS_NOT_REGULAR_FILE");
   });
 }]);
 
@@ -499,17 +499,17 @@ checks.push(["stage-two routing sends mutations to the policy's agent and reads 
   try {
     const target = await sub.resolve(join(root, "a.txt"));
     const policy = { mode: "workspace-write", workspaceRoot: root };
-    await sub.writeText(target, "routed\n", undefined, undefined, policy);
+    await sub.writeText(target, "routed\n", { createMode: 0o644 }, undefined, policy);
     assert.deepEqual(confinedCalls, ["write"], "the publication rode the confined resident");
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "routed\n");
     await sub.editText(target, { oldString: "routed", newString: "edited" }, undefined, undefined, policy);
     assert.deepEqual(confinedCalls, ["write", "write"], "the edit's publication rode it too");
     assert.equal(await sub.readText(target), "edited\n", "reads ride the plain resident");
     // An escalated write is what danger-full-access means: the plain agent.
-    await sub.writeText(target, "escalated\n", undefined, undefined, { mode: "danger-full-access", workspaceRoot: root });
+    await sub.writeText(target, "escalated\n", { createMode: 0o644 }, undefined, { mode: "danger-full-access", workspaceRoot: root });
     assert.deepEqual(confinedCalls, ["write", "write"], "the escalation bypassed the confined resident");
     // No policy (pre-checked caller) stays on the plain resident as well.
-    await sub.writeText(target, "plain\n", undefined, undefined, undefined);
+    await sub.writeText(target, "plain\n", { createMode: 0o644 }, undefined, undefined);
     assert.deepEqual(confinedCalls, ["write", "write"], "a policy-less write is not confined");
   } finally {
     await agent.close();
@@ -520,7 +520,7 @@ checks.push(["without an agentFor, the substrate keeps stage-one posture on one 
   if (!POSIX) return;
   await substrate(async (sub, root) => {
     const target = await targetOf(sub, join(root, "a.txt"));
-    await sub.writeText(target, "x\n", undefined, undefined, { mode: "workspace-write", workspaceRoot: root });
+    await sub.writeText(target, "x\n", { createMode: 0o644 }, undefined, { mode: "workspace-write", workspaceRoot: root });
     assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "x\n", "a policy still writes, on the plain resident");
   });
 }]);
@@ -729,5 +729,56 @@ checks.push(["moveFile refuses a missing source, a directory source and a mismat
     );
   });
 }]);
+checks.push(["writeText and writeBytes validate options with FS_INVALID_ARGUMENT and forward createMode/mode", async () => {
+  await substrate(async (sub, root) => {
+    const target = await targetOf(sub, join(root, "validated.txt"));
+    /** @type {unknown[]} */
+    const badOptions = [
+      undefined,
+      null,
+      [],
+      {},
+      { kind: "createIfAbsent" },
+      { createMode: -1 },
+      { createMode: 0o1000 },
+      { createMode: 0.5 },
+      { createMode: "644" },
+      { createMode: 0o644, extra: true },
+      { createMode: 0o644, expected: null },
+      { createMode: 0o644, expected: { kind: "createIfAbsent", version: "x" } },
+      { createMode: 0o644, expected: { kind: "replaceIfVersion" } },
+    ];
+    for (const bad of badOptions) {
+      await assert.rejects(
+        sub.writeText(target, "x\n", /** @type {any} */ (bad)),
+        (error) => codeOf(error) === "FS_INVALID_ARGUMENT",
+        `writeText rejects ${JSON.stringify(bad)}`,
+      );
+      await assert.rejects(
+        sub.writeBytes(target, new Uint8Array([1]), /** @type {any} */ (bad)),
+        (error) => codeOf(error) === "FS_INVALID_ARGUMENT",
+        `writeBytes rejects ${JSON.stringify(bad)}`,
+      );
+    }
+    /** @type {Array<{ mode?: number, createMode?: number }>} */
+    const seen = [];
+    const origWrite = sub.fs.writeFileAtomic.bind(sub.fs);
+    sub.fs.writeFileAtomic = async (path, content, options) => {
+      seen.push({ mode: options?.mode, createMode: options?.createMode });
+      return origWrite(path, content, options);
+    };
+    try {
+      await sub.writeText(target, "first\n", { createMode: 0o644 });
+      await sub.writeText(target, "second\n", { createMode: 0o600 });
+    } finally {
+      sub.fs.writeFileAtomic = origWrite;
+    }
+    assert.deepEqual(seen[0], { mode: undefined, createMode: 0o644 }, "new file forwards createMode");
+    assert.equal(seen[1]?.createMode, undefined, "overwrite omits createMode");
+    assert.equal(typeof seen[1]?.mode, "number", "overwrite preserves existing mode & 0o777");
+    assert.equal((seen[1]?.mode ?? -1) & ~0o777, 0);
+  });
+}]);
+
 for (const [name, fn] of checks) await check(name, fn);
 console.log(`\n${passed} fs-substrate checks pass${POSIX ? "" : " (skipped: not a POSIX shell host)"}`);

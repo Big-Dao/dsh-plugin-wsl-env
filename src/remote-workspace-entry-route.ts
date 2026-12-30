@@ -9,7 +9,8 @@ import z from "@deepseek-ai/schemastery";
 import { createRemoteWorkspacePlaceholder, planRemoteWorkspaceEntry, RemoteWorkspaceEntryError } from "./remote-workspace-entry.js";
 import { jsonResponse, readJsonPost, type RouteContextFace } from "./http-route.js";
 import { mapRemoteWorkspaceLocalPathSync, resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
-import { distroFromWslHandle } from "./remote-terminal.js";
+import { resolveExecHostDistro } from "./provider-common.js";
+import { isWslHost, wslHostHandles } from "./wsl-hosts.js";
 import { resolveWslHostHandle } from "./wsl-host-handle.js";
 export const name = "wsl-remote-workspaces";
 export const REMOTE_WORKSPACE_ENTRY_PATH = "/api/wsl-env/remote-workspaces";
@@ -72,25 +73,14 @@ export function apply(ctx: RouteContextFace, config: { remoteWorkspaceStore?: st
     if (connection?.fetch === undefined || typeof connection.fetch.register !== "function") return;
     const configuredHosts = config.allowedHosts ?? [];
     const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
-    const hostList = configuredHosts.length > 0 ? configuredHosts : () => {
-      const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { list?: () => { handle?: unknown }[] } | undefined;
-      return (registry?.list?.() ?? []).map((entry) => String(entry.handle)).filter((handle) => /^wsl-/iu.test(handle));
-    };
+    const hostList = configuredHosts.length > 0 ? configuredHosts : () => wslHostHandles(ctx);
     const handler = createRemoteWorkspaceEntryHandler({ store, allowedHosts: hostList });
     const dispose = connection.fetch.register({ path: REMOTE_WORKSPACE_ENTRY_PATH, methods: ["POST"], requestBody: "buffered", fetch: handler });
     const resolveHandler = createRemoteWorkspaceResolveHandler({ resolve: async (sessionId, hint) => {
       const sessions = (ctx.get?.("sessions") ?? scope.get?.("sessions")) as { get?: (id: string) => unknown } | undefined;
       const wd = (ctx.get?.("workingDirectory") ?? scope.get?.("workingDirectory")) as { get?: (session: unknown) => string | undefined; host?: (session: unknown) => { id?: string; cwd?: string } | undefined } | undefined;
-      /** Resolve the distribution name for a Host desktop handoff (the default handle is `wsl-<distro>`). */
-      const distroOf = (host: string): string | undefined => {
-        try {
-          const registry = (ctx.get?.("execHosts") ?? scope.get?.("execHosts")) as { handle?: (name: string) => unknown; get?: (handle: unknown) => { displayName?: string } | undefined } | undefined;
-          const handle = registry?.handle?.(host) ?? host;
-          const display = registry?.get?.(handle)?.displayName?.trim();
-          if (display !== undefined && display.length > 0) return display;
-        } catch { /* fall back to the default handle naming */ }
-        return distroFromWslHandle(host) || undefined;
-      };
+      /** Resolve the distro for a Host desktop handoff: the registry names it for a custom handle; displayName and the `wsl-<distro>` convention stand in for unregistered ones. */
+      const distroOf = (host: string): string | undefined => resolveExecHostDistro(ctx, host) || undefined;
       const resolved = (localPath: string, host: string, remoteCwd: string): EntryResolveResult => {
         const distro = distroOf(host);
         return distro === undefined ? { sessionId, localPath, host, remoteCwd } : { sessionId, localPath, host, remoteCwd, distro };
@@ -98,11 +88,11 @@ export function apply(ctx: RouteContextFace, config: { remoteWorkspaceStore?: st
       const session = sessions?.get?.(sessionId);
       if (session !== undefined) {
         const host = wd?.host?.(session); const localPath = wd?.get?.(session);
-        if (host?.id !== undefined && typeof host.cwd === "string" && typeof localPath === "string" && /^wsl-/iu.test(host.id)) return resolved(localPath, host.id, host.cwd);
+        if (host?.id !== undefined && typeof host.cwd === "string" && typeof localPath === "string" && isWslHost(ctx, host.id)) return resolved(localPath, host.id, host.cwd);
       }
       // Cold sessions are not live yet. Their header cwd still names the placeholder; the marker is authoritative for host/remote cwd.
       if (typeof hint === "string") {
-        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && /^wsl-/iu.test(mapped.host)) return resolved(hint, mapped.host, mapped.remotePath); } catch { return undefined; }
+        try { const mapped = mapRemoteWorkspaceLocalPathSync(store, hint); if (mapped !== undefined && isWslHost(ctx, mapped.host)) return resolved(hint, mapped.host, mapped.remotePath); } catch { return undefined; }
       }
       return undefined;
     } });

@@ -17,8 +17,8 @@
  * hosts receive nothing from this provider: upstream already scans host roots
  * for them, or their own machine home is the right root.
  *
- * Host roots are ranked one step below the distro's same-source roots (399 / 499
- * against upstream's 400 / 500) so the host copy wins a same-name tie, and the
+ * Host roots are ranked one step ahead of the distro's same-source roots (399 / 499
+ * against upstream's 400 / 500: lower number wins) so the host copy wins a same-name tie, and the
  * wrapped provider watches them: a change under a host root invalidates the
  * catalog through the provider control until {@link SkillProvider.dispose} closes
  * the watchers.

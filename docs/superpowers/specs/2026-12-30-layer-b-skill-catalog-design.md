@@ -67,7 +67,7 @@ watch: true,   // was false — the upstream default
 
 ### 4.4 生命周期
 
-内层 provider 的 watcher 关闭是显式 `dispose()`（上游不随 `control.signal` 中止），因此我们的 provider 把 `dispose` 转发给内层，供注册表在行释放时调用；晚到的文件系统回调被上游 contain。
+注册表通过 `provider.dispose()` 关闭监听；上游内层 provider 另外把 `dispose()` 绑定到 `control.signal` 的 abort，两条路径任一即可。我们转发 `dispose` 是为了履行注册表契约而不依赖 signal。
 
 ## 5. 错误处理与边界
 
@@ -82,7 +82,7 @@ watch: true,   // was false — the upstream default
 **边界**（写入 LIMITATIONS）：
 
 1. **发行版根不 watch**：发行版 `~/.agents/skills` 的变更仍要到下次失效或重启才可见。
-2. **首次收集时不存在的宿主根不会被监听**：chokidar 只在 `observeRoots` 时对存在的目录建立监听；用户之后才创建该目录，要等到下一次失效（任何其他变更）或重启。桌面安装下 `.dsh/skills` 由应用创建、`.agents/skills` 在用户装过任何 skill 后即存在，实际很少触发。
+2. **缺失的宿主根由祖先监听兜底**：上游 `SkillWatchManager` 为尚不存在的根打开祖先目录的 `watchFile`，目录出现时重新监听并失效；不需要重启。
 3. **生效时机是「下一次收集」**：不是推送到已打开的对话轮次。
 
 ## 6. 测试

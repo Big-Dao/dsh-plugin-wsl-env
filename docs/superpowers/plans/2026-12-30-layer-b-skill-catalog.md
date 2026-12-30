@@ -13,7 +13,7 @@
 - 设计文档 §2 非目标：不新增模块、配置键、cordis 行；不改 `get()`/`list()` 门控与候选改标；不 watch 发行版根。
 - 设计文档 §4.1：`USER_DSH_RANK = 399`、`USER_AGENTS_RANK = 499`（原 400/500）——rank 为整数，唯一被翻转的配对是宿主 vs 发行版同源根。
 - 设计文档 §4.2：`watch: true`；内层 provider 的 `control` 必须仍是 `registerProvider` 传入的同一对象（`invalidate` 才能到达注册表）。
-- 设计文档 §4.4（本计划修正）：上游 watcher 的关闭是显式 `provider.dispose()`，不随 `control.signal`；我们的 provider 必须把 `dispose` 转发给内层。
+- 设计文档 §4.4（准确版本）：注册表通过 `provider.dispose()` 关闭监听；上游内层 provider 另外把 `dispose()` 绑定到 `control.signal` 的 abort，两条路径任一即可。我们转发 `dispose` 是为了履行注册表契约而不依赖 signal。
 - 测试从 `../lib/*.js` 导入：改完 `src/` 先 `node scripts/build.mjs`，再 `git checkout -- client.js`（重建产物只差沙箱路径注释，绝不提交），再跑测试；`lib/**` 与 `src/` 同步提交。
 - 测试等待一律用条件轮询，不用固定延迟；仓库 tsconfig 对 `test/**/*.mjs` 开启 checkJs+strict，测试参数需 JSDoc 类型。
 - 不要 `git add -A`；只加任务列出的文件。提交信息用仓库的 conventional 风格。
@@ -138,12 +138,12 @@ git commit -m "feat(skills): let host roots outrank distro copies and watch them
 - [ ] **Step 1: LIMITATIONS** — 英文：把 `Host user skills are re-read on each lookup and are not watched in Layer B.` 替换为：
 
 ```text
-Host user skill roots are watched through the upstream provider (chokidar on the Windows directories); a change shows up at the next catalog collection — the next turn's prompt or the next skill lookup — not in an already-open turn. When a host root and a distro root carry the same skill name, the host copy wins: it is relabelled one rank step below the distro's same-source root (399 vs 400, 499 vs 500), and the registry logs a warning for the dropped distro copy. Boundaries: distro roots are not watched (upstream never watches execution-host roots); a host root that does not exist at the first collection is not watched until the next invalidation or restart; `.dsh/skills` still outranks `.agents/skills` across both sources.
+Host user skill roots are watched through the upstream provider (chokidar on the Windows directories); a change shows up at the next catalog collection — the next turn's prompt or the next skill lookup — not in an already-open turn. When a host root and a distro root carry the same skill name, the host copy wins: it is relabelled one rank step below the distro's same-source root (399 vs 400, 499 vs 500), and the registry logs a warning for the dropped distro copy. Boundaries: distro roots are not watched (upstream never watches execution-host roots); a host root created after the first collection is picked up through the ancestor watch upstream opens for a missing root; `.dsh/skills` still outranks `.agents/skills` across both sources.
 ```
 中文：把 `宿主用户 skill 每次查找重新读取，在 Layer B 中不做实时 watch。` 替换为：
 
 ```text
-宿主用户 skill 根经上游 provider 监听（chokidar 监听 Windows 目录）；变更在下一次目录收集时生效——下一轮提示或下一次 skill 查找——而不是已打开的对话轮次。宿主根与发行版根同名时宿主副本胜出：它被改标为比发行版同源根低一档的 rank（399 对 400、499 对 500），注册表会为被淘汰的发行版副本记一条 warn。边界：发行版根不被监听（上游从不 watch 执行宿主上的根）；首次收集时不存在的宿主根要到下次失效或重启才会被监听；跨两个来源 `.dsh/skills` 仍优先于 `.agents/skills`。
+宿主用户 skill 根经上游 provider 监听（chokidar 监听 Windows 目录）；变更在下一次目录收集时生效——下一轮提示或下一次 skill 查找——而不是已打开的对话轮次。宿主根与发行版根同名时宿主副本胜出：它被改标为比发行版同源根低一档的 rank（399 对 400、499 对 500），注册表会为被淘汰的发行版副本记一条 warn。边界：发行版根不被监听（上游从不 watch 执行宿主上的根）；首次收集后才创建的宿主根会经上游为缺失根打开的祖先目录监听被发现；跨两个来源 `.dsh/skills` 仍优先于 `.agents/skills`。
 ```
 
 - [ ] **Step 2: ARCHITECTURE** — 英文行末 `Standard, switchable and non-WSL lookups are untouched. |` → 在句前插入 `Host roots are watched and outrank same-source distro roots by one rank step. `；中文行（以 `wsl-host-skills` 定位）在"标准、可切换宿主与非 WSL 查找不受影响。"前插入 `宿主根被监听，并以低一档的 rank 胜过发行版同源根。`
@@ -151,7 +151,7 @@ Host user skill roots are watched through the upstream provider (chokidar on the
 - [ ] **Step 3: REQUIREMENTS.zh.md** — R40 行之后插入（测试列只引用已存在的文件）：
 
 ```text
-| R41 | Layer B skill 目录的同名优先级与宿主 watch：`wsl-host-skills` 把宿主候选改标为 rank 399/499（比发行版同源根低一档，注册表按 rank → provider 注册顺序 → 本地顺序取首个），使宿主副本胜过发行版同名副本；内层上游 provider 以 `watch: true` 用 chokidar 监听宿主 skill 根，变更经 `control.invalidate` 使注册表缓存失效、在下一次目录收集生效；provider 转发 `dispose` 关闭监听 | ARCHITECTURE；LIMITATIONS「内置 skill」；CHANGELOG | ①②③：399 < 400 与 499 < 500 且 499 > 400、宿主根变更触发 invalidate 并在重新 list 后可见、dispose 关闭监听 | `wsl-host-skills.test.mjs` | 发行版根不 watch；首次收集时不存在的宿主根不被监听；生效时机为下一次收集 |
+| R41 | Layer B skill 目录的同名优先级与宿主 watch：`wsl-host-skills` 把宿主候选改标为 rank 399/499（比发行版同源根低一档，注册表按 rank → provider 注册顺序 → 本地顺序取首个），使宿主副本胜过发行版同名副本；内层上游 provider 以 `watch: true` 用 chokidar 监听宿主 skill 根，变更经 `control.invalidate` 使注册表缓存失效、在下一次目录收集生效；provider 转发 `dispose` 关闭监听 | ARCHITECTURE；LIMITATIONS「内置 skill」；CHANGELOG | ①②③：399 < 400 与 499 < 500 且 499 > 400、宿主根变更触发 invalidate 并在重新 list 后可见、dispose 关闭监听 | `wsl-host-skills.test.mjs` | 发行版根不 watch；首次收集后才创建的宿主根经祖先目录监听发现；生效时机为下一次收集 |
 ```
 
 - [ ] **Step 4: CHANGELOG** — `## [Unreleased]` 下，在 `### Added` 段之后、`### Fixed` 段之前插入：
@@ -169,7 +169,7 @@ Host user skill roots are watched through the upstream provider (chokidar on the
 - [ ] **Step 5: spec §4.4** — 把该节正文替换为：
 
 ```text
-内层 provider 的 watcher 关闭是显式 `dispose()`（上游不随 `control.signal` 中止），因此我们的 provider 把 `dispose` 转发给内层，供注册表在行释放时调用；晚到的文件系统回调被上游 contain。
+注册表通过 `provider.dispose()` 关闭监听；上游内层 provider 另外把 `dispose()` 绑定到 `control.signal` 的 abort，两条路径任一即可。我们转发 `dispose` 是为了履行注册表契约而不依赖 signal。
 ```
 
 - [ ] **Step 6: 门禁** — `node scripts/check-doc-consistency.mjs && node scripts/check-requirements.mjs && node scripts/check-links.mjs && node test/style.mjs && node --test test/doc-consistency.test.mjs test/lint-rules.test.mjs` — 全部 PASS（Markdown 以换行结尾）。
@@ -194,5 +194,5 @@ git commit -m "docs: state the Layer B skill precedence rule and the host-root w
 
 ## 已知边界（不在本计划内）
 
-- 发行版根不 watch；首次收集时不存在的宿主根不被监听；生效时机是下一次收集（均已写入 LIMITATIONS / R41）。
+- 发行版根不 watch；首次收集后才创建的宿主根经祖先目录监听发现；生效时机是下一次收集（均已写入 LIMITATIONS / R41）。
 - 注册表为被淘汰的发行版副本记 warn 是上游行为，本计划不改。

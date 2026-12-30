@@ -489,7 +489,8 @@ export function resolveExecHostDistro(ctx: unknown, hostId: string): string {
   }
   return distroFromWslHandle(hostId);
 }
-}```
+}
+```
 
 `src/wsl-host-handle.ts` 的 `resolveWslHostHandle` 开头（原 :39-51）改为：
 

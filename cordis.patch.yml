@@ -461,6 +461,8 @@
       name: 'dsh-plugin-wsl-env/session-modes-route'
 # Experimental Layer B preset: the 0.4.1-alpha.1 standard preset with a Linux bash tool.
 # Opt in only alongside the official exec-host bundle and WSL execution host.
+# Hidden from the top-level mode picker (`availability: hidden`) because WSL
+# workspaces select it automatically instead of exposing it as a global mode.
 # Unlike preset-wsl, this preset contains NO plugin wsl-shell/wsl-fs/doctor
 # rows: host-bound file and bash tools execute through the selected WSL host.
 - insert:
@@ -468,8 +470,9 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: wsl-exec-host
-        name: 标准模式（WSL）
-        description: 在 WSL 中运行文件工具与 bash；部分功能仍有限制。
+        name: WSL 环境
+        description: 在 WSL 中运行文件工具、bash 与代码执行；按 WSL 工作区自动启用，部分功能仍有限制。
+        availability: hidden
         order: 2
         plugins:
           - id: persona
@@ -649,7 +652,7 @@
             disabled: !!js "!ctx.get('profileContext')"
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
-            disabled: true
+            disabled: !!js "!ctx.get('profileContext')"
 
 - insert:
     # ═════════════════════════════════════════════════════════════════════════════
@@ -675,9 +678,10 @@
     #   1. every shipped row mounts inside `wsl-env`, so the preset's tools see
     #      the distro's shell and fs (the realm is declared on the group);
     #   2. `tool-bash` is enabled and `tool-pwsh` disabled outright, where the
-    #      shipped copy derives the choice from `process.platform`;
+    #      shipped copy derives the choice from `process.platform`, and
+    #      `tool-plugin-market` uses the same `profileContext` gate as `ptc`;
     #   3. the identity and display metadata: row `preset-wsl`, preset `wsl`,
-    #      `name`/`description` for the mode selector, `order: 3`;
+    #      `name`/`description`, `availability: hidden`, `order: 3`;
     #   4. this plugin's own rows: `wsl-shell` and `wsl-fs` first, and
     #      `wsl-doctor-tool` after `tool-jobs`.
     # Everything else — the row set, its order, every config and `!!js`
@@ -699,12 +703,13 @@
         # declaration carries its own copy (registry policy: user-authored
         # metadata is never localized — write it in the deployment language).
         #
-        # The name says what it is: 标准模式's capabilities in the distro's
-        # world, not a fifth task mode. The order ties with 标准模式 (order 3);
-        # the registry sorts equal orders by id, and "standard" sorts before
-        # "wsl", so the variant sits directly under the mode it extends.
-        name: 标准模式（WSL 旧版）
+        # Neutral display metadata: `wsl` is an environment variant selected
+        # automatically for legacy WSL workspaces, not a top-level task mode, so
+        # it carries `availability: hidden`. `order: 3` keeps parity with the
+        # shipped `standard` preset checked by `scripts/preset-sync.mjs`.
+        name: WSL 环境（旧版）
         description: 早期 WSL 兼容方式；仅用于未升级或已回滚的旧工作区与旧会话。
+        availability: hidden
         order: 3
         plugins:
           - id: wsl-env
@@ -911,4 +916,4 @@
                 disabled: !!js "!ctx.get('profileContext')"
               - id: tool-plugin-market
                 name: '@deepseek-ai/dsh-plugin-market/tools'
-                disabled: true
+                disabled: !!js "!ctx.get('profileContext')"

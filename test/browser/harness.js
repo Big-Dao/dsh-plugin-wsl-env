@@ -76,6 +76,7 @@ const SLOTS = {
   panel: { name: "settings.section", id: "wsl-env" },
   overlay: "shell.overlay",
   modeBanner: { name: "conversation.input.dock", id: "wsl-env.session-mode-banner" },
+  permissionNotice: { name: "permission.confirmation.content", key: "danger-full-access" },
   turnTail: "conversation.chat.turnTail",
 };
 
@@ -327,6 +328,16 @@ const createCtx = (config) => {
           },
         },
       } : {}),
+      ...(config.officePreview === true ? {
+        "remote:officePreview": {
+          async *open(/** @type {string} */ sessionId, /** @type {any} */ request) {
+            records.officePreviewOpens = records.officePreviewOpens ?? [];
+            records.officePreviewOpens.push({ sessionId, request });
+            yield { kind: "stage", stage: "document" };
+            yield { kind: "opened", document: { documentId: "d1" } };
+          },
+        },
+      } : {}),
       ...(config.resources === true ? {
         resources: {
           providers: new Map([["file", {
@@ -423,6 +434,16 @@ const createCtx = (config) => {
           };
         }
         return { dispose() { records.officeKitInjectDisposed = true; } };
+      }
+      if (names.includes("remote:officePreview")) {
+        if (services["remote:officePreview"] !== undefined) install(scope);
+        else {
+          records.officePreviewInject = (/** @type {any} */ candidate) => {
+            services["remote:officePreview"] = candidate;
+            install(scope);
+          };
+        }
+        return { dispose() { records.officePreviewInjectDisposed = true; } };
       }
       if (workspaceServices && (names.includes("sessions") || names.includes("remote:workspaceFiles") || names.includes("remote:execHostOption"))) install(scope);
     },
@@ -874,7 +895,11 @@ const render = (config = {}) => {
     container.id = `slot-${kind}`;
     document.body.append(container);
     const root = createRoot(container);
-    root.render(registration.render(kind === "panel" ? { close: () => {} } : props));
+    root.render(registration.render(kind === "panel"
+      ? { close: () => {} }
+      : kind === "permissionNotice"
+        ? { preset: "danger-full-access", target: "session", dismiss: () => {}, ...(config.permissionProps ?? {}) }
+        : props));
     roots.push(root);
     mounted.push(kind);
   }

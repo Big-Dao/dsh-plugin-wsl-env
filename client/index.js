@@ -71,6 +71,7 @@ import { createSessionModes } from "./session-modes.js";
 import { createWslPanel } from "./panel.js";
 import { createAccessPrompt } from "./access-prompt.js";
 import { createPresetConsent, isRemoteWorkspacePlaceholderPath } from "./preset-consent.js";
+import { createPermissionNotice } from "./permission-notice.js";
 import { registerDirectoryFlow } from "./directory-flow.js";
 import { installRemoteWorkspaceDisplay } from "./remote-workspace-display.js";
 import { installWorkspaceConversion } from "./workspace-conversion.js";
@@ -89,6 +90,7 @@ platform.window.__ModuleLoader__.load({
     const WslPanel = createWslPanel(react, ui, { useTranslate });
     const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
     const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards } = createPresetConsent(react, { useTranslate, Btn });
+    const { PermissionConfirmationNotice } = createPermissionNotice(react, { useTranslate });
     const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
 
   /**
@@ -192,6 +194,15 @@ platform.window.__ModuleLoader__.load({
       });
       ctx.inject(["remote"], (scope) => {
         scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
+      });
+      // Permission confirmation notice for `danger-full-access` only. Upstream
+      // `auto-review` owns `key: "auto"` at priority 0, and `ui-slots` rejects
+      // duplicate `(key, priority)` entries on keyed slots.
+      ctx.slots.inject("permission.confirmation.content", function* () {
+        yield ctx.slots.register(
+          { name: "permission.confirmation.content", key: "danger-full-access" },
+          (props) => h(PermissionConfirmationNotice, Object.assign({}, props, { ctx, modeStore })),
+        );
       });
       // The post-add prompt rides the frame-wide overlay seat.
       ctx.slots.inject("shell.overlay", function* () {

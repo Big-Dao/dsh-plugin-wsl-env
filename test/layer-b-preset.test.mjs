@@ -43,9 +43,11 @@ test("Layer B is the primary WSL preset and Layer A is marked compatible", () =>
   const rows = B.flatMap((entry) => Array.isArray(entry.insert) ? entry.insert : []);
   const layerB = rows.find((entry) => entry.id === "preset-wsl-exec-host");
   const layerA = rows.find((entry) => entry.id === "preset-wsl");
-  assert.equal(layerB?.config?.name, "标准模式（WSL）");
-  assert.equal(layerA?.config?.name, "标准模式（WSL 旧版）");
-  assert.equal(layerB?.config?.description, "在 WSL 中运行文件工具与 bash；部分功能仍有限制。");
+  assert.equal(layerB?.config?.name, "WSL 环境");
+  assert.equal(layerA?.config?.name, "WSL 环境（旧版）");
+  assert.equal(layerB?.config?.availability, "hidden");
+  assert.equal(layerA?.config?.availability, "hidden");
+  assert.equal(layerB?.config?.description, "在 WSL 中运行文件工具、bash 与代码执行；按 WSL 工作区自动启用，部分功能仍有限制。");
   assert.equal(layerA?.config?.description, "早期 WSL 兼容方式；仅用于未升级或已回滚的旧工作区与旧会话。");
   assert.equal(layerB?.config?.id, "wsl-exec-host");
   assert.equal(layerA?.config?.id, "wsl");

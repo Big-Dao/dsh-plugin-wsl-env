@@ -1024,3 +1024,17 @@ directories proceed.
   read intermediate MB progress), while the underlying shared preparation keeps
   running on the Host even if the client disconnects. Changing `electronSource`
   to a mirror still requires editing `cordis.patch.yml` and restarting DSH.
+
+- **0.4.1 permission `Auto` mode and WSL preset visibility:** DSH
+  `0.4.1-alpha.1` runs `Auto` permission mode on top of
+  `danger-full-access + ask`; inside WSL sessions that bypasses `bwrap`
+  confinement and `denyReads` path hiding just as `danger-full-access` does
+  (and WSL interop to Windows remains outside Linux `bwrap` boundaries). The
+  plugin registers its `permission.confirmation.content` notice exclusively on
+  `key: "danger-full-access"` because upstream `auto-review` already owns
+  `key: "auto"` at priority `0` and `ui-slots` rejects duplicate
+  `(key, priority)` entries on keyed slots. Both shipped WSL presets
+  (`wsl-exec-host` and `wsl`) carry `availability: hidden` with neutral
+  environment names because WSL workspaces select them automatically rather
+  than exposing them as top-level task modes; `chat` and `minimal` remain
+  untouched non-workspace modes.

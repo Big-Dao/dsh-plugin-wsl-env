@@ -73,7 +73,7 @@ import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-in
 import ts from "typescript";
 import { barePackageName } from "./peer-graph.mjs";
 import { compareVersions } from "./doctor.mjs";
-import { parityDiffs, parsePatch, pinnedLine } from "./preset-sync.mjs";
+import { parityDiffs, parsePatch, pinnedLine, ptcSnapshotPath } from "./preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLIENT_DIR = join(ROOT, "client");
@@ -1819,6 +1819,111 @@ export function auditOfficePreviewOpenContract(upstreamDir) {
 }
 
 /**
+ * Audit 20: DSH 0.4.1-alpha.1 session-mode contract.
+ *
+ * Verifies the preset availability vocabulary, legacy `cordis` aliasing,
+ * `agentPresetSelectable` projection, single-choice picker suppression,
+ * Chat-use observation, and the upstream `ptc.patch.yml` snapshot.
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @param {string} [pluginRoot] - root of this plugin checkout.
+ * @returns {{ errors: string[], checked: boolean }} the verdict.
+ */
+export function auditSessionModesContract(upstreamDir, pluginRoot = ROOT) {
+  /** @type {string[]} */
+  const errors = [];
+  const displayRel = "packages/preset/agent-preset-registry/src/display.ts";
+  const registryRel = "packages/preset/agent-preset-registry/src/index.ts";
+  const sessionRel = "packages/preset/agent-preset-registry/src/session.ts";
+  const pickerRel = "packages/client/ui-agent-preset/src/client/PresetPicker.tsx";
+  const chatUseRel = "packages/client/ui-agent-preset/src/chat-use.ts";
+  const ptcRel = "packages/bundle/web-app/presets/ptc.patch.yml";
+
+  const displayText = readUpstream(upstreamDir, errors, "auditSessionModesContract", displayRel);
+  const registryText = readUpstream(upstreamDir, errors, "auditSessionModesContract", registryRel);
+  const sessionText = readUpstream(upstreamDir, errors, "auditSessionModesContract", sessionRel);
+  const pickerText = readUpstream(upstreamDir, errors, "auditSessionModesContract", pickerRel);
+  const chatUseText = readUpstream(upstreamDir, errors, "auditSessionModesContract", chatUseRel);
+  const ptcText = readUpstream(upstreamDir, errors, "auditSessionModesContract", ptcRel);
+
+  if (displayText !== undefined && !/PRESET_AVAILABILITIES\s*=\s*\[\s*'legacy'\s*,\s*'hidden'\s*\]/u.test(displayText)) {
+    errors.push(`${displayRel}: PRESET_AVAILABILITIES no longer declares ['legacy', 'hidden']`);
+  }
+  if (registryText !== undefined) {
+    if (!/canonicalId\s*\(\s*'cordis'\s*\)/u.test(registryText)) {
+      errors.push(`${registryRel}: missing canonicalId('cordis') aliasing`);
+    }
+    if (!/\bunavailable\b/u.test(registryText)) {
+      errors.push(`${registryRel}: missing unavailable roster mapping`);
+    }
+    if (!/@Remote\s*\(\s*'label'\s*\)/u.test(registryText)) {
+      errors.push(`${registryRel}: missing @Remote('label') endpoint`);
+    }
+  }
+  if (sessionText !== undefined && !/\bagentPresetSelectable\b/u.test(sessionText)) {
+    errors.push(`${sessionRel}: missing agentPresetSelectable projection`);
+  }
+  if (pickerText !== undefined && !/\bisCurrentPresetOnlyChoice\b/u.test(pickerText)) {
+    errors.push(`${pickerRel}: missing isCurrentPresetOnlyChoice guard`);
+  }
+  if (chatUseText !== undefined && !/\bobserveChatUse\b/u.test(chatUseText)) {
+    errors.push(`${chatUseRel}: missing observeChatUse helper`);
+  }
+  if (ptcText !== undefined) {
+    for (const marker of ["preset-ptc", "tool-registry-ptc", "tool-plugin-market"]) {
+      if (!ptcText.includes(marker)) errors.push(`${ptcRel}: missing expected row "${marker}"`);
+    }
+    const manifestPath = join(pluginRoot, "package.json");
+    if (existsSync(manifestPath)) {
+      const manifest = /** @type {{ devDependencies?: Record<string, unknown> }} */ (JSON.parse(readFileSync(manifestPath, "utf8")));
+      const snap = pluginRoot === ROOT
+        ? ptcSnapshotPath(pinnedLine(manifest))
+        : join(pluginRoot, "test", "fixtures", `ptc.patch.dsh-${pinnedLine(manifest)}.yml`);
+      if (existsSync(snap)) {
+        const snapshotText = readFileSync(snap, "utf8");
+        if (snapshotText.replace(/\r\n/gu, "\n") !== ptcText.replace(/\r\n/gu, "\n")) {
+          errors.push(`${ptcRel}: drifted from committed snapshot ${snap}`);
+        }
+      }
+    }
+  }
+  return { errors, checked: errors.length === 0 };
+}
+
+/**
+ * Audit 21: `permission.confirmation.content` keyed slot contract.
+ *
+ * Verifies the shared permission confirmation host exposes the keyed slot
+ * dispatched with `{ entryKey: preset }`, and `auto-review` still owns
+ * `key: AUTO_PRESET` exclusively (so this plugin must register only
+ * `key: "danger-full-access"`).
+ *
+ * @param {string} upstreamDir - root of a `deepseek-harness` checkout.
+ * @returns {{ errors: string[], hasSlot: boolean, autoOwned: boolean }} the verdict.
+ */
+export function auditPermissionConfirmationSlotContract(upstreamDir) {
+  /** @type {string[]} */
+  const errors = [];
+  const hostRel = "packages/client/ui-permission-presets/src/client/PermissionConfirmationHost.tsx";
+  const autoRel = "packages/experimental/auto-review/src/client/index.ts";
+  const hostText = readUpstream(upstreamDir, errors, "auditPermissionConfirmationSlotContract", hostRel);
+  const autoText = readUpstream(upstreamDir, errors, "auditPermissionConfirmationSlotContract", autoRel);
+
+  const hasSlot = hostText !== undefined
+    && /'permission\.confirmation\.content'\s*:\s*\{[^}]*kind:\s*'keyed'[^}]*scope:\s*'root'/su.test(hostText)
+    && /renderSlot\s*\(\s*'permission\.confirmation\.content'[^)]*\{\s*entryKey:\s*preset\s*\}/su.test(hostText);
+  if (hostText !== undefined && !hasSlot) {
+    errors.push(`${hostRel}: permission.confirmation.content is no longer a root keyed slot dispatched with { entryKey: preset }`);
+  }
+  const autoOwned = autoText !== undefined
+    && /name:\s*'permission\.confirmation\.content'\s*,\s*key:\s*AUTO_PRESET\b/u.test(autoText);
+  if (autoText !== undefined && !autoOwned) {
+    errors.push(`${autoRel}: auto-review no longer registers permission.confirmation.content with key: AUTO_PRESET`);
+  }
+  return { errors, hasSlot, autoOwned };
+}
+
+/**
  * Run all upstream contract checks against `upstreamDir`.
  *
  * @param {{ upstreamDir: string, pluginRoot?: string, strictUpgrades?: boolean }} options - audit options.
@@ -1844,6 +1949,8 @@ export function auditOfficePreviewOpenContract(upstreamDir) {
  *   agentPresetSelectContract: { hasSelect: boolean },
  *   officeKitRenderContract: { hasRender: boolean },
  *   officePreviewOpenContract: { hasOpen: boolean },
+ *   sessionModesContract: { checked: boolean },
+ *   permissionConfirmationSlotContract: { hasSlot: boolean, autoOwned: boolean },
  *   presetDiffs: string[],
  *   upgrades: { total: number, unreviewed: string[], warnings: string[] },
  * }} structured verdict.
@@ -1878,6 +1985,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
   const agentPresetSelectContract = auditAgentPresetSelectContract(resolvedUpstream);
   const officeKitRenderContract = auditOfficeKitRenderContract(resolvedUpstream);
   const officePreviewOpenContract = auditOfficePreviewOpenContract(resolvedUpstream);
+  const sessionModesContract = auditSessionModesContract(resolvedUpstream, pluginRoot);
+  const permissionConfirmationSlotContract = auditPermissionConfirmationSlotContract(resolvedUpstream);
 
   const presetPath = join(resolvedUpstream, "packages", "bundle", "web-app", "presets", "standard.patch.yml");
   const presetDiffs = existsSync(presetPath)
@@ -1903,6 +2012,8 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     ...agentPresetSelectContract.errors,
     ...officeKitRenderContract.errors,
     ...officePreviewOpenContract.errors,
+    ...sessionModesContract.errors,
+    ...permissionConfirmationSlotContract.errors,
     ...presetDiffs.map((diff) => `preset parity: ${diff}`),
     ...(strictUpgrades ? upgrades.warnings : []),
   ];
@@ -1933,6 +2044,11 @@ export function runAudit({ upstreamDir, pluginRoot = ROOT, strictUpgrades = fals
     agentPresetSelectContract: { hasSelect: agentPresetSelectContract.hasSelect },
     officeKitRenderContract: { hasRender: officeKitRenderContract.hasRender },
     officePreviewOpenContract: { hasOpen: officePreviewOpenContract.hasOpen },
+    sessionModesContract: { checked: sessionModesContract.checked },
+    permissionConfirmationSlotContract: {
+      hasSlot: permissionConfirmationSlotContract.hasSlot,
+      autoOwned: permissionConfirmationSlotContract.autoOwned,
+    },
     presetDiffs,
     upgrades,
   };

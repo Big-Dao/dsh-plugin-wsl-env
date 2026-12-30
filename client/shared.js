@@ -241,6 +241,16 @@ export const distroOf = (cwd) => {
   return match === null ? undefined : match[1];
 };
 
+/** Built-in presets that do not bind a workspace execution environment. */
+export const NON_WORKSPACE_PRESETS = new Set(["chat", "minimal"]);
+
+/**
+ * Whether a preset id is a non-workspace mode (`chat`, `minimal`).
+ * @param {unknown} preset - candidate preset id.
+ * @returns {boolean} true for non-workspace modes.
+ */
+export const isNonWorkspacePreset = (preset) => typeof preset === "string" && NON_WORKSPACE_PRESETS.has(preset);
+
 /**
  * The reminder state for one session, or null when its environment is right.
  * A missing projection and a matching preset both mean "nothing to say": the
@@ -250,7 +260,7 @@ export const distroOf = (cwd) => {
  */
 export const hostModeOf = ({ cwd, preset, target, paths, subagent, execHost }) => {
   if (subagent === true || !isWslUnc(cwd)) return null;
-  if (typeof preset !== "string" || preset === "" || preset === target) return null;
+  if (typeof preset !== "string" || preset === "" || preset === target || isNonWorkspacePreset(preset)) return null;
   // A `wsl-exec-host` Session can legitimately run in the distro when it has
   // selected a WSL execution host. Without that binding the same preset runs
   // its bound tools locally, so the host-mode reminder stays truthful.

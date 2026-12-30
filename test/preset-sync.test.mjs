@@ -178,6 +178,13 @@ await check("the shell-tool choice is the copy's, not the platform expression", 
   assert.deepEqual(diffs, ["wsl-env.tool-bash.disabled: upstream has false, preset-wsl has true"]);
 });
 
+await check("missing availability: hidden is reported", () => {
+  const diffs = diffsOf((copy) => {
+    delete /** @type {Row} */ (rowIn(copy, "preset-wsl").config).availability;
+  });
+  assert.deepEqual(diffs, ["preset-wsl.config.availability: must be \"hidden\", not (absent)"]);
+});
+
 await check("a missing upstream row is reported by id and neighbour", () => {
   const diffs = diffsOf((copy) => {
     const rows = realmRows(copy);

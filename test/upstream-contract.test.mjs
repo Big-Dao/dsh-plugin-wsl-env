@@ -31,6 +31,8 @@ import {
   auditAgentPresetSelectContract,
   auditOfficeKitRenderContract,
   auditOfficePreviewOpenContract,
+  auditSessionModesContract,
+  auditPermissionConfirmationSlotContract,
   auditRemoteWorkspaceContract,
   auditWorkspaceFilesContract,
   auditSessionCreateSeam,
@@ -40,7 +42,7 @@ import {
   runAudit,
   SPAWN_SEAM_DOC,
 } from "../scripts/check-upstream-contract.mjs";
-import { pinnedLine, snapshotPath } from "../scripts/preset-sync.mjs";
+import { pinnedLine, ptcSnapshotPath, snapshotPath } from "../scripts/preset-sync.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -126,6 +128,7 @@ function createFixture(customize) {
     "conversation.session.header.utilities",
     "conversation.hero.workspace.mark",
     "conversation.chat.turnTail",
+    "permission.confirmation.content",
     "shell.overlay",
     "conversation.hero.workspace.directoryFlow",
     "sidebar.workspaces.directoryFlow",
@@ -367,8 +370,36 @@ export async function* streamWholeText(): AsyncIterable<string> {
   );
   mkdirSync(join(upstream, "packages", "preset", "agent-preset-registry", "src"), { recursive: true });
   writeFileSync(
+    join(upstream, "packages", "preset", "agent-preset-registry", "src", "display.ts"),
+    "export const PRESET_AVAILABILITIES = ['legacy', 'hidden'] as const;\n",
+  );
+  writeFileSync(
     join(upstream, "packages", "preset", "agent-preset-registry", "src", "index.ts"),
-    "export class AgentPresetRegistry {\n  @Remote('select')\n  async select(agent: Agent, agentPreset: string): Promise<string> { return agentPreset }\n}\n",
+    "export class AgentPresetRegistry {\n  canonicalId(id: string): string { return id === 'cordis' ? 'standard' : id }\n  list() { const x = this.canonicalId('cordis'); return { unavailable: {}, x } }\n  @Remote('label')\n  label() {}\n  @Remote('select')\n  async select(agent: Agent, agentPreset: string): Promise<string> { return agentPreset }\n}\n",
+  );
+  writeFileSync(
+    join(upstream, "packages", "preset", "agent-preset-registry", "src", "session.ts"),
+    "export const agentPresetSelectableProjectionDefinition = { key: 'agentPresetSelectable' };\n",
+  );
+  mkdirSync(join(upstream, "packages", "client", "ui-agent-preset", "src", "client"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "client", "ui-agent-preset", "src", "client", "PresetPicker.tsx"),
+    "export function isCurrentPresetOnlyChoice() { return false }\n",
+  );
+  writeFileSync(
+    join(upstream, "packages", "client", "ui-agent-preset", "src", "chat-use.ts"),
+    "export function observeChatUse() {}\n",
+  );
+  cpSync(ptcSnapshotPath(PINNED), join(upstream, "packages", "bundle", "web-app", "presets", "ptc.patch.yml"));
+  mkdirSync(join(upstream, "packages", "client", "ui-permission-presets", "src", "client"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "client", "ui-permission-presets", "src", "client", "PermissionConfirmationHost.tsx"),
+    "interface SlotMap { 'permission.confirmation.content': { kind: 'keyed'; scope: 'root'; owner: unknown } }\nconst m = renderSlot('permission.confirmation.content', { preset, target, dismiss }, { entryKey: preset });\n",
+  );
+  mkdirSync(join(upstream, "packages", "experimental", "auto-review", "src", "client"), { recursive: true });
+  writeFileSync(
+    join(upstream, "packages", "experimental", "auto-review", "src", "client", "index.ts"),
+    "ctx.slots.register({ name: 'permission.confirmation.content', key: AUTO_PRESET }, AutoConfirmation);\n",
   );
   mkdirSync(join(upstream, "packages", "document", "office-kit", "src"), { recursive: true });
   writeFileSync(
@@ -397,6 +428,7 @@ test("extractClientContracts captures all client slots, external factories, and 
     "conversation.hero.workspace.mark",
     "conversation.input.dock",
     "conversation.session.header.utilities",
+    "permission.confirmation.content",
     "settings.section",
     "settings.section.icon",
     "shell.overlay",
@@ -940,6 +972,48 @@ test("auditFsWriteOptionsContract, auditAgentPresetSelectContract, auditOfficeKi
     assert.equal(previewRes.hasOpen, false);
     assert.ok(previewRes.errors.some((e) => e.includes("OfficeOpenRequest")));
     assert.ok(previewRes.errors.some((e) => e.includes("readonly hostId?: string")));
+  } finally {
+    rmSync(drifted.root, { recursive: true, force: true });
+  }
+});
+
+test("auditSessionModesContract and auditPermissionConfirmationSlotContract detect drift", () => {
+  const valid = createFixture();
+  try {
+    assert.deepEqual(auditSessionModesContract(valid.upstream, valid.plugin), { errors: [], checked: true });
+    assert.deepEqual(auditPermissionConfirmationSlotContract(valid.upstream), { errors: [], hasSlot: true, autoOwned: true });
+  } finally {
+    rmSync(valid.root, { recursive: true, force: true });
+  }
+  const drifted = createFixture(({ upstream }) => {
+    writeFileSync(
+      join(upstream, "packages", "preset", "agent-preset-registry", "src", "display.ts"),
+      "export const PRESET_AVAILABILITIES = ['legacy'] as const;\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "preset", "agent-preset-registry", "src", "session.ts"),
+      "export const otherProjection = {};\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "client", "ui-permission-presets", "src", "client", "PermissionConfirmationHost.tsx"),
+      "interface SlotMap { 'permission.confirmation.content': { kind: 'single'; scope: 'root' } }\n",
+    );
+    writeFileSync(
+      join(upstream, "packages", "experimental", "auto-review", "src", "client", "index.ts"),
+      "ctx.slots.register({ name: 'other.slot', key: 'x' }, AutoConfirmation);\n",
+    );
+  });
+  try {
+    const modeRes = auditSessionModesContract(drifted.upstream, drifted.plugin);
+    assert.equal(modeRes.checked, false);
+    assert.ok(modeRes.errors.some((e) => e.includes("PRESET_AVAILABILITIES")));
+    assert.ok(modeRes.errors.some((e) => e.includes("agentPresetSelectable")));
+
+    const permRes = auditPermissionConfirmationSlotContract(drifted.upstream);
+    assert.equal(permRes.hasSlot, false);
+    assert.equal(permRes.autoOwned, false);
+    assert.ok(permRes.errors.some((e) => e.includes("permission.confirmation.content")));
+    assert.ok(permRes.errors.some((e) => e.includes("AUTO_PRESET")));
   } finally {
     rmSync(drifted.root, { recursive: true, force: true });
   }

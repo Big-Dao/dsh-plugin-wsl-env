@@ -17,6 +17,7 @@
 import {
   PRESET_FALLBACK,
   WSL_EXEC_HOST_PRESET,
+  isNonWorkspacePreset,
   isWindowsAccessPath,
   isWslUnc,
   platform,
@@ -249,7 +250,7 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset }) {
   const resolveHostPreset = async (target, knownDefault) => {
     if (typeof hostPreset === "string" && hostPreset.length > 0) return hostPreset;
     const candidate = knownDefault !== undefined ? knownDefault : await defaultPresetId(ctx);
-    if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET) {
+    if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET && !isNonWorkspacePreset(candidate)) {
       return candidate;
     }
     return "ptc";
@@ -263,7 +264,13 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset }) {
     /** @type {NonNullable<ClientSessionsService["create"]>} */
     const wrappedCreate = async (opts = {}) => {
       const cwd = workspacePath(ctx, opts);
-      if (isExecHostWorkspacePath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+      if (isExecHostWorkspacePath(cwd)) {
+        if (isNonWorkspacePreset(opts.agentPreset)) return originalCreate.call(sessions, opts);
+        if (opts.agentPreset === undefined && isNonWorkspacePreset(await defaultPresetId(ctx))) {
+          return originalCreate.call(sessions, opts);
+        }
+        return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+      }
       // The experimental preset is only valid for a remote-workspace
       // placeholder. On a real WSL UNC workspace it cannot bind an execution
       // host. Refuse the explicit choice instead of quietly substituting a
@@ -298,7 +305,10 @@ export function installPresetConsentGuards(ctx, { prompt, hostPreset }) {
     const wrappedSelect = async (sessionId, presetId) => {
       const summaries = /** @type {ClientSessionsService | undefined} */ (rawService(service(ctx, "sessions")))?.list.getSnapshot()?.byId;
       const cwd = summaries?.[sessionId]?.cwd;
-      if (isExecHostWorkspacePath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+      if (isExecHostWorkspacePath(cwd)) {
+        if (isNonWorkspacePreset(presetId)) return originalSelect.call(presets, sessionId, presetId);
+        if (presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+      }
       // A real WSL UNC workspace runs through the configured Layer A preset;
       // the experimental exec-host preset is only usable on placeholders.
       // Keep the operator's choice visible: report the refusal rather than

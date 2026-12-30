@@ -48,20 +48,36 @@ export function isWindowsAccessWorkspace(cwd: string, windowsAccess: readonly st
 }
 
 
+/** Built-in presets that do not bind a workspace execution environment. */
+export const NON_WORKSPACE_PRESETS: ReadonlySet<string> = new Set(["chat", "minimal"]);
+
+/**
+ * Whether a preset id is one of the non-workspace modes (`chat`, `minimal`)
+ * that must never be overridden with a WSL preset or chosen as a host fallback.
+ *
+ * @param presetId - candidate preset id.
+ * @returns true when the preset is a non-workspace mode.
+ */
+export function isNonWorkspacePreset(presetId: string | undefined): boolean {
+  return typeof presetId === "string" && NON_WORKSPACE_PRESETS.has(presetId);
+}
+
 /**
  * Whether a session-creation preset id leaves the environment to this plugin.
  *
  * An absent id means the caller mounted nothing (the headless runner); the
  * registry's default id means the caller passed the default explicitly, which
- * is not a pick of a different environment. A non-default id is an operator's
- * choice and must win.
+ * is not a pick of a different environment. A non-default id or non-workspace
+ * mode (`chat`, `minimal`) is an operator's choice and must win.
  *
  * @param presetId - the preset id the session controller received.
  * @param fallback - the registry's default id, when it exposes one.
  * @returns true when the WSL preset may be selected for the session.
  */
 export function isDefaultPresetChoice(presetId: string | undefined, fallback: string | undefined): boolean {
-  return presetId === undefined || (fallback !== undefined && presetId === fallback);
+  if (isNonWorkspacePreset(presetId)) return false;
+  if (presetId === undefined) return !isNonWorkspacePreset(fallback);
+  return fallback !== undefined && presetId === fallback;
 }
 
 /**
@@ -84,6 +100,7 @@ export function shouldAdoptWslPreset({ cwd, current, fallback, windowsAccess }: 
 } = {}): boolean {
   if (cwd === undefined || !isWslUnc(cwd)) return false;
   if (windowsAccess !== undefined && isWindowsAccessWorkspace(cwd, windowsAccess)) return false;
-  if (current === void 0) return true;
+  if (isNonWorkspacePreset(current)) return false;
+  if (current === void 0) return !isNonWorkspacePreset(fallback);
   return current === fallback;
 }

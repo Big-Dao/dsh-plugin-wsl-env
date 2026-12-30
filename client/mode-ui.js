@@ -334,8 +334,13 @@ export function createModeUi(react, { useTranslate, Btn }) {
         text = t("mode.banner.bundleUnavailable");
       } else if (snapshot.repairing?.has(sessionId) === true) text = t("mode.repair.running");
       else if (entry?.repair?.state === "failed") {
-        text = t("mode.banner.failed");
-        retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
+        if (entry.repair.reloadRequired === true) {
+          text = t("mode.banner.lockedReload");
+          retry = false;
+        } else {
+          text = t("mode.banner.failed");
+          retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
+        }
       } else if (entry?.repair?.needed === true) {
         text = t("mode.banner.pending", { target: targetModeText(t, entry.repair.target) });
       } else if (entry?.mismatch === true) text = mismatchBannerText(t, entry);

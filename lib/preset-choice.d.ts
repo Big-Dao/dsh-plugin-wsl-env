@@ -34,13 +34,23 @@
  * @returns true when this workspace opted out of the distro environment.
  */
 export declare function isWindowsAccessWorkspace(cwd: string, windowsAccess: readonly string[]): boolean;
+/** Built-in presets that do not bind a workspace execution environment. */
+export declare const NON_WORKSPACE_PRESETS: ReadonlySet<string>;
+/**
+ * Whether a preset id is one of the non-workspace modes (`chat`, `minimal`)
+ * that must never be overridden with a WSL preset or chosen as a host fallback.
+ *
+ * @param presetId - candidate preset id.
+ * @returns true when the preset is a non-workspace mode.
+ */
+export declare function isNonWorkspacePreset(presetId: string | undefined): boolean;
 /**
  * Whether a session-creation preset id leaves the environment to this plugin.
  *
  * An absent id means the caller mounted nothing (the headless runner); the
  * registry's default id means the caller passed the default explicitly, which
- * is not a pick of a different environment. A non-default id is an operator's
- * choice and must win.
+ * is not a pick of a different environment. A non-default id or non-workspace
+ * mode (`chat`, `minimal`) is an operator's choice and must win.
  *
  * @param presetId - the preset id the session controller received.
  * @param fallback - the registry's default id, when it exposes one.

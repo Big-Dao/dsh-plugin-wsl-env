@@ -125,9 +125,11 @@
     const match = typeof cwd === "string" ? UNC_RE.exec(cwd) : null;
     return match === null ? void 0 : match[1];
   };
+  var NON_WORKSPACE_PRESETS = /* @__PURE__ */ new Set(["chat", "minimal"]);
+  var isNonWorkspacePreset = (preset) => typeof preset === "string" && NON_WORKSPACE_PRESETS.has(preset);
   var hostModeOf = ({ cwd, preset, target, paths, subagent, execHost }) => {
     if (subagent === true || !isWslUnc(cwd)) return null;
-    if (typeof preset !== "string" || preset === "" || preset === target) return null;
+    if (typeof preset !== "string" || preset === "" || preset === target || isNonWorkspacePreset(preset)) return null;
     if (isWslExecHostBinding(execHost)) return null;
     return {
       target,
@@ -437,9 +439,9 @@
     "access.hint": "These distro directories open as Windows shares (9p): their sessions keep the host preset, commands run through PowerShell, and there is no Linux toolchain; the persistent in-session banner can switch back to WSL mode in one click. This list lives in auto-preset's windowsWorkspaces and can also be edited in Settings.",
     "banner.title": "This session runs in Windows host mode",
     "banner.text": "This workspace is inside WSL distro {distro} but is not using the WSL environment: commands run through Windows PowerShell, file access crosses the 9p share, and there is no Linux toolchain.",
-    "banner.execHostUnbound": "The “Standard mode (WSL)” preset cannot bind to this legacy WSL workspace, so tools are still running on the Windows host.",
+    "banner.execHostUnbound": "The “WSL environment” preset cannot bind to this legacy WSL workspace, so tools are still running on the Windows host.",
     "banner.execHostLocked": "This session has already started, so its preset is locked; choose WSL mode when starting a new session.",
-    "preset.execHostUncDenied": "The “Standard mode (WSL)” preset requires a current WSL workspace, while this folder is still a legacy WSL workspace. Choose “Standard mode (WSL legacy)”, or re-add this WSL folder through “Add workspace” (with the official Execution Host bundle enabled) or upgrade it.",
+    "preset.execHostUncDenied": "The “WSL environment” preset requires a current WSL workspace, while this folder is still a legacy WSL workspace. Choose “WSL environment (legacy)”, or re-add this WSL folder through “Add workspace” (with the official Execution Host bundle enabled) or upgrade it.",
     "banner.recorded": "This directory is recorded as “Windows access”.",
     "banner.switch": "Switch to WSL mode",
     "banner.openLater": "Open with WSL from now on",
@@ -726,7 +728,12 @@
     "mode.banner.changeCaptureFailed": "Change summary capture failed for this session ({detail}); recent edits may not appear in the diff card.",
     "mode.banner.converted": "This legacy session was switched to {target}; history is preserved.",
     "mode.banner.retry": "Retry conversion",
+    "mode.banner.lockedReload": "This session already started under its previous preset and is locked in memory; reopen it or restart DSH to apply the repair.",
     "mode.banner.collapse": "Collapse",
+    "permConfirm.title": "WSL sandbox boundary",
+    "permConfirm.sessionLayerA": "Full access disables WSL bwrap confinement and denyReads protections for this session; commands can access host Windows interop directly.",
+    "permConfirm.sessionLayerB": "Full access removes sandbox limits inside the remote WSL execution host for this session; Windows interop remains outside Linux bwrap boundaries.",
+    "permConfirm.defaultWsl": "This profile includes WSL workspaces; full access disables WSL bwrap confinement and denyReads protections for new sessions there.",
     "mode.panel.title": "Advanced: workspace and session environments",
     "mode.panel.loading": "Loading environments…",
     "mode.panel.error": "Environments unavailable",
@@ -969,9 +976,9 @@
     "access.hint": "这些发行版目录按 Windows 共享（9p）打开：其中的会话保留宿主 preset，命令走 PowerShell，没有 Linux 工具链；会话内的常驻警示条可一键切回 WSL 模式。此列表存放在 auto-preset 的 windowsWorkspaces 中，也可在设置里修改。",
     "banner.title": "当前会话运行在 Windows 宿主模式",
     "banner.text": "此工作区在 WSL 发行版 {distro} 内，但没有使用 WSL 环境：命令走 Windows PowerShell，文件访问经 9p 共享，没有 Linux 工具链。",
-    "banner.execHostUnbound": "“标准模式（WSL）”预设无法绑定到这个旧版 WSL 工作区，所以工具仍在 Windows 宿主运行。",
+    "banner.execHostUnbound": "“WSL 环境”预设无法绑定到这个旧版 WSL 工作区，所以工具仍在 Windows 宿主运行。",
     "banner.execHostLocked": "本会话已开始，预设已锁定；新建会话时请选择 WSL 模式。",
-    "preset.execHostUncDenied": "“标准模式（WSL）”需要通过新版 WSL 工作区运行，当前目录仍是旧版 WSL 工作区。请改选「标准模式（WSL 旧版）」，或在启用官方 Execution Host 扩展包后通过「添加工作区」重新添加（或升级）该工作区。",
+    "preset.execHostUncDenied": "“WSL 环境”需要通过新版 WSL 工作区运行，当前目录仍是旧版 WSL 工作区。请改选「WSL 环境（旧版）」，或在启用官方 Execution Host 扩展包后通过「添加工作区」重新添加（或升级）该工作区。",
     "banner.recorded": "该目录记录为“Windows 访问”。",
     "banner.switch": "切换为 WSL 模式",
     "banner.openLater": "以后用 WSL 打开",
@@ -1258,7 +1265,12 @@
     "mode.banner.changeCaptureFailed": "本会话的改动摘要捕获失败（{detail}），最近编辑可能未显示在改动卡片中。",
     "mode.banner.converted": "此旧会话已自动切换到 {target}，历史已保留。",
     "mode.banner.retry": "重试切换",
+    "mode.banner.lockedReload": "本会话已在原预设下开始并锁定在内存中；请重新打开会话或重启 DSH 以应用修复。",
     "mode.banner.collapse": "收起",
+    "permConfirm.title": "WSL 沙箱边界提示",
+    "permConfirm.sessionLayerA": "完全访问权限会关闭当前会话的 WSL bwrap 隔离与 denyReads 路径隐藏；命令可直接调用 Windows 互操作。",
+    "permConfirm.sessionLayerB": "完全访问权限会移除当前远端 WSL 执行宿主会话的沙箱限制；Windows 互操作本就在 Linux bwrap 边界之外。",
+    "permConfirm.defaultWsl": "当前配置包含 WSL 工作区；设为完全访问权限后，这些工作区的新建会话将关闭 WSL bwrap 隔离与 denyReads 保护。",
     "mode.panel.title": "高级：工作区与会话运行环境明细",
     "mode.panel.loading": "正在读取运行环境…",
     "mode.panel.error": "运行环境暂不可用",
@@ -2086,15 +2098,16 @@
     const roster = await presets.list();
     if (roster.ok !== true) return roster.error?.message ?? t("service.presetListFailed");
     const entries = Array.isArray(roster.value?.presets) ? roster.value.presets : [];
-    const fallback = entries.find((entry) => entry && entry.isDefault === true);
-    if (fallback === void 0 || typeof fallback.id !== "string") return t("service.hostDefaultMissing");
+    const eligible = entries.filter((entry) => entry && typeof entry.id === "string" && entry.id.length > 0 && entry.id !== PRESET_FALLBACK && entry.id !== WSL_EXEC_HOST_PRESET && !isNonWorkspacePreset(entry.id));
+    const fallback = eligible.find((entry) => entry.isDefault === true) ?? eligible.find((entry) => entry.id === "ptc") ?? eligible[0] ?? { id: "ptc" };
+    const fallbackId = typeof fallback?.id === "string" ? fallback.id : "ptc";
     const workspace = workspaces.list.getSnapshot().items.find((item) => item.workspaceId === workspaceId);
     if (workspace === void 0) return void 0;
     let failure;
     for (const sessionId of workspace.sessionIds) {
       const summary = sessions.list.getSnapshot().byId[sessionId];
       if (summary === void 0 || summary.blank !== true) continue;
-      const answer = await presets.select(sessionId, fallback.id);
+      const answer = await presets.select(sessionId, fallbackId);
       if (answer.ok !== true && failure === void 0) failure = answer.error?.message ?? t("service.presetSwitchFailed");
     }
     return failure;
@@ -2463,8 +2476,13 @@
           text3 = t("mode.banner.bundleUnavailable");
         } else if (snapshot.repairing?.has(sessionId) === true) text3 = t("mode.repair.running");
         else if (entry?.repair?.state === "failed") {
-          text3 = t("mode.banner.failed");
-          retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
+          if (entry.repair.reloadRequired === true) {
+            text3 = t("mode.banner.lockedReload");
+            retry = false;
+          } else {
+            text3 = t("mode.banner.failed");
+            retry = entry.repair.targetAvailable === true && data.autoRepair === true && data.policyAvailable === true;
+          }
         } else if (entry?.repair?.needed === true) {
           text3 = t("mode.banner.pending", { target: targetModeText(t, entry.repair.target) });
         } else if (entry?.mismatch === true) text3 = mismatchBannerText(t, entry);
@@ -2572,6 +2590,7 @@
       if (data === null || data === void 0) return Promise.resolve();
       if (data.autoRepair !== true || data.policyAvailable !== true || data.repairSeam?.state !== "active") return Promise.resolve();
       if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return Promise.resolve();
+      if (entry.repair.reloadRequired === true) return Promise.resolve();
       if (state.repairing.has(sessionId)) return Promise.resolve();
       const repairing = new Set(state.repairing);
       repairing.add(sessionId);
@@ -2657,9 +2676,10 @@
         if (!active || attempted.current) return;
         if (snapshot.data?.autoRepair !== true || snapshot.data?.policyAvailable !== true || snapshot.data?.repairSeam?.state !== "active") return;
         if (entry?.repair?.needed !== true || entry.repair.targetAvailable !== true) return;
+        if (entry.repair.reloadRequired === true) return;
         attempted.current = true;
         void repair(sessionId);
-      }, [active, sessionId, snapshot.data, entry?.repair?.needed, entry?.repair?.targetAvailable]);
+      }, [active, sessionId, snapshot.data, entry?.repair?.needed, entry?.repair?.targetAvailable, entry?.repair?.reloadRequired]);
       return snapshot;
     };
     return { attach, getSnapshot, subscribe, load, repair, watch, watchSettings, useSnapshot, useAutoRepair };
@@ -5045,7 +5065,7 @@
     const resolveHostPreset = async (target, knownDefault) => {
       if (typeof hostPreset === "string" && hostPreset.length > 0) return hostPreset;
       const candidate = knownDefault !== void 0 ? knownDefault : await defaultPresetId(ctx);
-      if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET) {
+      if (typeof candidate === "string" && candidate.length > 0 && candidate !== target && candidate !== PRESET_FALLBACK && candidate !== WSL_EXEC_HOST_PRESET && !isNonWorkspacePreset(candidate)) {
         return candidate;
       }
       return "ptc";
@@ -5060,7 +5080,13 @@
     if (sessions !== void 0 && typeof originalCreate === "function") {
       const wrappedCreate = async (opts = {}) => {
         const cwd = workspacePath(ctx, opts);
-        if (isExecHostWorkspacePath(cwd)) return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+        if (isExecHostWorkspacePath(cwd)) {
+          if (isNonWorkspacePreset(opts.agentPreset)) return originalCreate.call(sessions, opts);
+          if (opts.agentPreset === void 0 && isNonWorkspacePreset(await defaultPresetId(ctx))) {
+            return originalCreate.call(sessions, opts);
+          }
+          return originalCreate.call(sessions, { ...opts, agentPreset: WSL_EXEC_HOST_PRESET });
+        }
         if (isWslUnc(cwd) && opts.agentPreset === WSL_EXEC_HOST_PRESET) {
           throw new Error(t("preset.execHostUncDenied"));
         }
@@ -5096,7 +5122,10 @@
           rawService(service(ctx, "sessions"))?.list.getSnapshot()?.byId
         );
         const cwd = summaries?.[sessionId]?.cwd;
-        if (isExecHostWorkspacePath(cwd) && presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+        if (isExecHostWorkspacePath(cwd)) {
+          if (isNonWorkspacePreset(presetId)) return originalSelect.call(presets, sessionId, presetId);
+          if (presetId !== WSL_EXEC_HOST_PRESET) return originalSelect.call(presets, sessionId, WSL_EXEC_HOST_PRESET);
+        }
         if (isWslUnc(cwd) && presetId === WSL_EXEC_HOST_PRESET) {
           return {
             ok: false,
@@ -5299,6 +5328,69 @@
       );
     }
     return { consentPrompt: prompt, PresetConsentPrompt, installPresetConsentGuards };
+  }
+
+  // client/permission-notice.js
+  function resolvePermissionWslContext(ctx, modeStore, target) {
+    const modeData = modeStore?.getSnapshot?.().data;
+    if (target === "session") {
+      const byId = service(ctx, "sessions")?.list?.getSnapshot?.()?.byId ?? {};
+      const entries = Object.entries(byId);
+      const active = entries.find(([, summary2]) => (summary2?.retainedBy?.mainView ?? 0) > 0) ?? (entries.length === 1 ? entries[0] : void 0);
+      if (active === void 0) return null;
+      const [activeId, summary] = active;
+      const modeEntry = modeData?.sessions?.find((candidate) => candidate.sessionId === activeId);
+      if (modeEntry?.type === "wsl-b" || modeEntry?.type === "legacy-wsl-b") return "session-layer-b";
+      if (modeEntry?.type === "wsl-a" || modeEntry?.type === "legacy-wsl-a" || modeEntry?.type === "wsl-on-windows") {
+        return "session-layer-a";
+      }
+      if (isRemoteWorkspacePlaceholderPath(summary?.localPath) || isRemoteWorkspacePlaceholderPath(summary?.cwd)) {
+        return "session-layer-b";
+      }
+      if (isWslUnc(summary?.cwd)) return "session-layer-a";
+      return null;
+    }
+    if (target === "default") {
+      const modeWorkspaces = modeData?.workspaces ?? [];
+      if (modeWorkspaces.some((ws) => ws.mode === "wsl-a" || ws.mode === "wsl-b" || ws.mode === "mixed")) {
+        return "default-wsl";
+      }
+      const items = service(ctx, "workspaces")?.list?.getSnapshot?.()?.items ?? [];
+      if (items.some((item) => isWslUnc(item?.path) || isRemoteWorkspacePlaceholderPath(item?.path))) {
+        return "default-wsl";
+      }
+      return null;
+    }
+    return null;
+  }
+  function createPermissionNotice(react, { useTranslate }) {
+    const h = react.createElement;
+    function PermissionConfirmationNotice({ ctx, modeStore, target }) {
+      const t = useTranslate(ctx);
+      modeStore.useSnapshot();
+      const kind = resolvePermissionWslContext(ctx, modeStore, target);
+      if (kind === null) return null;
+      const bodyKey = kind === "session-layer-b" ? "permConfirm.sessionLayerB" : kind === "session-layer-a" ? "permConfirm.sessionLayerA" : "permConfirm.defaultWsl";
+      return h(
+        "div",
+        {
+          role: "note",
+          "data-wsl-permission-notice": "",
+          style: {
+            margin: "8px 0",
+            padding: "8px 10px",
+            borderRadius: 8,
+            border: "1px solid rgba(245, 158, 11, 0.45)",
+            background: "rgba(245, 158, 11, 0.1)",
+            fontSize: 12.5,
+            lineHeight: 1.45
+          }
+        },
+        h("div", { style: { fontWeight: 600, marginBottom: 2 } }, t("permConfirm.title")),
+        h("div", { style: { opacity: 0.92 } }, t(bodyKey))
+      );
+    }
+    return { PermissionConfirmationNotice };
   }
 
   // client/remote-workspace-display.js
@@ -13440,6 +13532,7 @@
       const WslPanel = createWslPanel(react, ui, { useTranslate });
       const { accessPrompt, AccessPrompt } = createAccessPrompt(react, { useTranslate, Btn });
       const { consentPrompt, PresetConsentPrompt, installPresetConsentGuards: installPresetConsentGuards2 } = createPresetConsent(react, { useTranslate, Btn });
+      const { PermissionConfirmationNotice } = createPermissionNotice(react, { useTranslate });
       const WindowsPathsPreview = createWindowsPathsPreview(react, { useTranslate });
       const watchWorkspaces = (ctx) => {
         const workspaces = service(ctx, "workspaces");
@@ -13524,6 +13617,12 @@
           });
           ctx.inject(["remote"], (scope) => {
             scope.effect(() => modeStore.watchSettings(scope.remote ?? service(scope, "remote")), "wsl-env: mode settings");
+          });
+          ctx.slots.inject("permission.confirmation.content", function* () {
+            yield ctx.slots.register(
+              { name: "permission.confirmation.content", key: "danger-full-access" },
+              (props) => h(PermissionConfirmationNotice, Object.assign({}, props, { ctx, modeStore }))
+            );
           });
           ctx.slots.inject("shell.overlay", function* () {
             yield ctx.slots.register(

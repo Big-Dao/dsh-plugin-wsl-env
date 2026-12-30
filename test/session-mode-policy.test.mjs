@@ -123,3 +123,15 @@ test("targetPresetId maps A/B/host to the configured ids", () => {
   assert.equal(targetPresetId("wsl-b", ACCESS), WSL_EXEC_HOST_PRESET);
   assert.equal(targetPresetId("host", ACCESS), "standard");
 });
+
+test("chat and minimal classify as other without repair even when default matches", () => {
+  for (const preset of ["chat", "minimal"]) {
+    const access = { ...ACCESS, hostPresetId: preset, hostPresetIds: [preset] };
+    assert.deepEqual(classifySessionMode({ cwd: UNC, currentPreset: preset, access }), {
+      type: "other", repairNeeded: false,
+    });
+    assert.deepEqual(classifySessionMode({ cwd: B, currentPreset: preset, access }), {
+      type: "other", repairNeeded: false,
+    });
+  }
+});

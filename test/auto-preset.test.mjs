@@ -1033,4 +1033,27 @@ await check("auto-preset does not start a second conversion while session-mode r
   }
 });
 
+await check("chat and minimal presets are never adopted over or returned as hostPresetId", async () => {
+  for (const nonWorkspace of ["chat", "minimal"]) {
+    const harness = fakeCtx({ defaultId: nonWorkspace, registryDefault: nonWorkspace });
+    await apply(/** @type {never} */ (harness.ctx), { preset: "wsl" });
+    const policy = harness.provided.wslAccessPolicy;
+    assert.equal(policy?.hostPresetId(), "ptc", `${nonWorkspace} must not be selected as hostPresetId`);
+    const createSession = harness.agents.createSession;
+    assert.ok(createSession);
+    await createSession({ cwd: DISTRO_UNC, agentPreset: nonWorkspace });
+    assert.equal(harness.calls.at(-1)?.agentPreset, nonWorkspace);
+    await createSession({ cwd: DISTRO_UNC });
+    assert.equal(harness.calls.at(-1)?.agentPreset, undefined, `omitted preset with ${nonWorkspace} default stays untouched`);
+
+    const { agent } = fakeAgent({ id: `nw-${nonWorkspace}`, cwd: DISTRO_UNC, agentPreset: nonWorkspace });
+    harness.handlers["agent/created"]?.({ agent });
+    await settle();
+    assert.equal(harness.switches.length, 0, `${nonWorkspace} agent must never be switched to wsl`);
+  }
+  const execHostDefault = fakeCtx({ controller: {}, defaultId: "wsl-exec-host", registryDefault: "wsl-exec-host" });
+  await apply(/** @type {never} */ (execHostDefault.ctx), { preset: "wsl" });
+  assert.equal(execHostDefault.provided.wslAccessPolicy?.hostPresetId(), "ptc");
+});
+
 summary("auto-preset");

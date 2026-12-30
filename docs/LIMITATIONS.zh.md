@@ -622,3 +622,14 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
   与镜像源提示；重试 `POST` 等待该次共享准备完成后返回最新 `remoteWorkspaces` 快照
   （下载进度期间可点面板「刷新」重读列表查看已下载 MB），共享准备任务本身不受客户端
   断开影响而继续运行；`electronSource` 镜像修改仍需手动编辑 `cordis.patch.yml` 并重启 DSH。
+
+- **0.4.1 权限 `Auto` 模式与 WSL 预设可见性：** DSH `0.4.1-alpha.1` 的 `Auto`
+  权限模式构建在 `danger-full-access + ask` 之上，在 WSL 会话中会与
+  `danger-full-access` 一样绕过 `bwrap` 限制与 `denyReads` 路径隐藏（且 Windows
+  互操作本就在 Linux `bwrap` 边界之外）。本插件仅在
+  `permission.confirmation.content` 插槽的 `key: "danger-full-access"` 上注册
+  WSL 边界提示，因为上游 `auto-review` 已在 priority `0` 占用 `key: "auto"`，而
+  `ui-slots` 会拒绝同一键控插槽上重复的 `(key, priority)` 注册。两个随包 WSL 预设
+  （`wsl-exec-host` 与 `wsl`）均声明 `availability: hidden` 并使用中性环境名称，
+  由 WSL 工作区自动选用而不作为顶层任务模式暴露；`chat` 与 `minimal` 作为非工作区
+  模式保持原样不干预。

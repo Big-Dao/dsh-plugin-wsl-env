@@ -44,7 +44,12 @@ import { installFacadeMethodStacked, type StackMethod } from "./facade-method-st
 import { installMessagesLocale, t } from "./messages.js";
 import { isWslUnc } from "./paths.js";
 import { publishAutoPresetSeam } from "./auto-preset-seam.js";
-import { isDefaultPresetChoice, isWindowsAccessWorkspace, shouldAdoptWslPreset } from "./preset-choice.js";
+import {
+  isDefaultPresetChoice,
+  isNonWorkspacePreset,
+  isWindowsAccessWorkspace,
+  shouldAdoptWslPreset,
+} from "./preset-choice.js";
 import { isSessionRepairActive } from "./session-mode-coordination.js";
 import { mountTakeover } from "./service-takeover.js";
 
@@ -98,10 +103,16 @@ function defaultPresetId(ctx: AutoPresetContext): string | undefined {
  *   only declared preset.
  */
 function hostPresetId(ctx: AutoPresetContext, target: string, fallback: string | undefined): string | undefined {
-  if (fallback !== undefined && fallback.length > 0 && fallback !== target) return fallback;
+  const usableHostPreset = (candidate: unknown): candidate is string =>
+    typeof candidate === "string"
+    && candidate.length > 0
+    && candidate !== target
+    && candidate !== "wsl-exec-host"
+    && !isNonWorkspacePreset(candidate);
+  if (usableHostPreset(fallback)) return fallback;
   try {
     const declared = (ctx.agentPresets as { config?: { default?: unknown } }).config?.default;
-    if (typeof declared === "string" && declared.length > 0 && declared !== target) return declared;
+    if (usableHostPreset(declared)) return declared;
   } catch {
     // A registry without a readable config falls through to the conventional
     // baseline name below; this is a config read, never a reason to fail a session.
@@ -468,6 +479,10 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
     const windowsAccess = windowsAccessList(config.windowsWorkspaces);
     const wslConsent = windowsAccessList(config.wslWindowsWorkspaces);
     const effective = effectivePreset(agent) ?? current;
+    if (isNonWorkspacePreset(effective)) {
+      trace(`  -> skipped: non-workspace preset "${String(effective)}" (${agent.id})`);
+      return;
+    }
 
     // The inverse of adoption: the `wsl` preset is valid only for a distro
     // workspace that did not opt into Windows access. A Windows-drive folder
@@ -641,6 +656,9 @@ export async function apply(ctx: AutoPresetContext, config: AutoPresetConfig = {
       // registry's selected global default can itself be `wsl`, so an omitted
       // request is resolved through `fallback` just like the host would.
       const resolvedRequest = requested ?? fallback;
+      if (isNonWorkspacePreset(requested) || (requested === undefined && isNonWorkspacePreset(fallback))) {
+        return next.call(this, request);
+      }
       const hostPreset = hostPresetId(ctx, target, fallback);
       if (resolvedRequest === target && !wslPresetFits(candidate.cwd, windowsAccess, wslConsent) && hostPreset !== undefined) {
         try {

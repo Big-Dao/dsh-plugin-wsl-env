@@ -484,6 +484,8 @@ const KNOWN_SHIPPED_PRESET_NAMES = new Set([
   "\u6807\u51c6\u6a21\u5f0f\uff08WSL\uff09",
   "\u6807\u51c6\u6a21\u5f0f\uff08WSL \u517c\u5bb9\uff09",
   "\u6807\u51c6\u6a21\u5f0f\uff08WSL \u65e7\u7248\uff09",
+  "WSL \u73af\u5883",
+  "WSL \u73af\u5883\uff08\u65e7\u7248\uff09",
 ]);
 
 function isShippedPresetDescription(value: string, shippedDescription?: string): boolean {
@@ -534,6 +536,14 @@ function isPresetOutdated(existingPreset: RowMap, shippedPreset: RowMap): boolea
   const existingSeq = presetEnvPlugins(existingPreset);
   const shippedSeq = presetEnvPlugins(shippedPreset);
   if (existingSeq === undefined || shippedSeq === undefined) return false;
+  const shippedName = rowString(shippedPreset, "name");
+  const existingName = rowString(existingPreset, "name");
+  if (shippedName !== undefined && existingName !== undefined && existingName !== shippedName && KNOWN_SHIPPED_PRESET_NAMES.has(existingName)) {
+    return true;
+  }
+  if (rowValue(shippedPreset, "availability") !== undefined && rowValue(existingPreset, "availability") === undefined) {
+    return true;
+  }
   const shippedRows = collectPresetRows(shippedSeq);
   const existingRows = collectPresetRows(existingSeq);
   const shippedKeys = new Set(shippedRows.map(presetRowKey));
@@ -607,6 +617,13 @@ function rebasePresetRow(doc: YamlDoc, existingPreset: RowMap, shippedPreset: Ro
       && existingDesc !== shippedDesc && !isShippedPresetDescription(existingDesc, shippedDesc)) {
       const descNode = existingMeta.get("description", true);
       rebasedMeta.set("description", isNode(descNode) ? descNode.clone() : existingDesc);
+    }
+    const shippedAvailability = rowString(shippedPreset, "availability");
+    const existingAvailability = rowString(existingPreset, "availability");
+    if (typeof existingAvailability === "string" && existingAvailability.trim().length > 0
+      && existingAvailability !== shippedAvailability) {
+      const availabilityNode = existingMeta.get("availability", true);
+      rebasedMeta.set("availability", isNode(availabilityNode) ? availabilityNode.clone() : existingAvailability);
     }
   }
 

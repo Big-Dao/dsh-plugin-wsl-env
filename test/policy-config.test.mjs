@@ -692,7 +692,7 @@ const buildOutdatedPresetPatch = ({
   includeSandboxRow = false,
 } = {}) => {
   let block = extractShippedPresetBlock(SHIPPED);
-  block = block.replace("name: 标准模式（WSL 旧版）", `name: ${name}`);
+  block = block.replace("name: WSL 环境（旧版）", `name: ${name}`);
   block = block.replace(/^    description: .*$/mu, `    description: ${description}`);
   block = block.replace(
     /          - id: progress-updates\n            name: '@deepseek-ai\/dsh-progress-updates'\n/u,
@@ -764,7 +764,8 @@ test("outdated preset-wsl is flagged in drifts and rebased on save while preserv
   assert.match(merged, /- id: progress-updates/u);
   assert.match(merged, /- id: tool-subagent-control/u);
   assert.match(merged, /- id: tool-subagent-fork/u);
-  assert.match(merged, /name: 标准模式（WSL 旧版）/u, "old shipped name refreshes to current shipped copy");
+  assert.match(merged, /name: WSL 环境（旧版）/u, "old shipped name refreshes to current shipped copy");
+  assert.match(merged, /availability: hidden/u, "missing availability refreshes to shipped hidden");
   assert.match(merged, /loginShell: false/u, "non-policy wsl-shell override survives rebase");
   assert.match(merged, /writableRootsByDistro: \{ubuntu: \[~\/\.npm\]\}/u);
   assert.match(merged, /- id: custom-helper[\s\S]*my-custom-plugin\/helper/u, "custom third-party row inside wsl-env survives rebase");
@@ -1139,4 +1140,37 @@ test("allowDevices validates, syncs across wsl-shell/sandbox-wsl/environment-wsl
     () => mergePolicyIntoPatch(SHIPPED, taggedSandbox, { allowDevices: ["kvm"] }),
     (error) => error instanceof PolicyTaggedKeyError && /sandbox-wsl\.allowDevices.*!!js/u.test(error.message),
   );
+});
+
+test("outdated preset-wsl flags old shipped name and missing availability, while preserving explicit operator availability", () => {
+  const shippedWithPolicy = buildOutdatedPresetPatch({
+    name: "WSL 环境（旧版）",
+    description: "早期 WSL 兼容方式；仅用于未升级或已回滚的旧工作区与旧会话。",
+    shellExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    fsExtra: "              writableRootsByDistro: {ubuntu: [~/.npm]}\n",
+    includeSandboxRow: true,
+  });
+  const missingAvailability = extractShippedPresetBlock(SHIPPED)
+    .replace(/^\s*availability: hidden\n/mu, "")
+    .replace("              loginShell: true\n", "              loginShell: false\n");
+  const inspectedMissing = inspectPolicyFromPatch(SHIPPED, missingAvailability);
+  assert.ok(inspectedMissing.drifts.includes("preset-wsl: outdated built-in rows"));
+  const mergedMissing = mergePolicyIntoPatch(SHIPPED, missingAvailability, inspectedMissing.policy);
+  assert.match(mergedMissing, /availability: hidden/u);
+
+  const oldNameOnly = extractShippedPresetBlock(SHIPPED)
+    .replace("name: WSL 环境（旧版）", "name: 标准模式（WSL 旧版）")
+    .replace("              loginShell: true\n", "              loginShell: false\n");
+  const inspectedName = inspectPolicyFromPatch(SHIPPED, oldNameOnly);
+  assert.ok(inspectedName.drifts.includes("preset-wsl: outdated built-in rows"));
+  const mergedName = mergePolicyIntoPatch(SHIPPED, oldNameOnly, inspectedName.policy);
+  assert.match(mergedName, /name: WSL 环境（旧版）/u);
+
+  const customAvailability = shippedWithPolicy.replace(
+    /^    availability: hidden$/mu,
+    "    availability: legacy",
+  );
+  const inspectedCustom = inspectPolicyFromPatch(SHIPPED, customAvailability);
+  const mergedCustom = mergePolicyIntoPatch(SHIPPED, customAvailability, inspectedCustom.policy);
+  assert.match(mergedCustom, /availability: legacy/u);
 });

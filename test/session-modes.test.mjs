@@ -938,3 +938,65 @@ test("legacy standard and cordis sessions are classified as host on Windows and 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("unrecorded imported sessions stay unknown without repair and locked failures set reloadRequired", async () => {
+  const { root } = harness();
+  try {
+    const importedSummary = {
+      sessionId: "imp-1",
+      cwd: B,
+      projections: { values: { agentPreset: null, agentPresetSelectable: true, sessionListMetadata: { blank: false } } },
+    };
+    const lockedSummary = {
+      sessionId: "lock-1",
+      cwd: B,
+      projections: { values: { agentPreset: "standard", agentPresetSelectable: false, sessionListMetadata: { blank: false } } },
+    };
+    const liveAgent = { id: "lock-1", ctx: { tag: "live" } };
+    /** @type {Record<string, any>} */
+    const services = {
+      workspaceRegistry: { list: () => [], environments: { get: () => undefined } },
+      workspaceMigration: { status: () => ({ officialBundleAvailable: true, journal: null }) },
+      sessionController: { list: async () => ({ items: [importedSummary, lockedSummary] }) },
+      sessionQuery: {
+        listSessions: async () => [
+          { header: { id: "imp-1", cwd: B } },
+          { header: { id: "lock-1", cwd: B, agentPreset: "standard" } },
+        ],
+      },
+      agentPresets: {
+        defaultId: "ptc",
+        resolve: async (/** @type {string | undefined} */ id) => ({ id }),
+        composedPreset: () => "standard",
+      },
+      agents: { get: (/** @type {string} */ id) => (id === "lock-1" ? liveAgent : undefined) },
+      wslAccessPolicy: { windowsWorkspaces: () => [], wslWindowsWorkspaces: () => [], wslPresetId: () => "wsl", hostPresetId: () => "ptc" },
+    };
+    const svc = new SessionModesService(
+      /** @type {any} */ ({ get: (/** @type {string} */ name) => services[name], logger: { warn: () => {} } }),
+      { repairLegacySessions: true },
+      { auditPath: join(root, "audit.json"), now: () => new Date("2026-12-30T00:00:00.000Z"), availabilityTtlMs: 0 },
+    );
+    const snapshot = await svc.snapshot();
+    const imp = snapshot.sessions.find((entry) => entry.sessionId === "imp-1");
+    assert.equal(imp?.type, "unknown");
+    assert.equal(imp?.repair.needed, false);
+    const locked = snapshot.sessions.find((entry) => entry.sessionId === "lock-1");
+    assert.equal(locked?.repair.state, "failed");
+    assert.equal(locked?.repair.reloadRequired, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  const h = makeRepairHarness({ selectThrows: "locked" });
+  try {
+    await h.service.prepare();
+    h.setLive(true);
+    await resolveSeam(h, "agent");
+    const entry = readSessionModeConversions(h.auditPath)?.entries.s1;
+    assert.equal(entry?.reloadRequired, true);
+  } finally {
+    h.service.dispose();
+    rmSync(h.root, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,15 @@
  * `windowsWorkspaces` list and blank-session preset switcher.
  */
 
-import { WINDOWS_FIELD, WSL_WINDOWS_FIELD, accessViewOf, service } from "./shared.js";
+import {
+  PRESET_FALLBACK,
+  WINDOWS_FIELD,
+  WSL_EXEC_HOST_PRESET,
+  WSL_WINDOWS_FIELD,
+  accessViewOf,
+  isNonWorkspacePreset,
+  service,
+} from "./shared.js";
 import { makeT } from "./i18n.js";
 
 // ── Access-mode records ────────────────────────────────────────────────
@@ -94,8 +102,16 @@ export const switchWorkspaceSessions = async (ctx, workspaceId) => {
   const roster = await presets.list();
   if (roster.ok !== true) return roster.error?.message ?? t("service.presetListFailed");
   const entries = Array.isArray(roster.value?.presets) ? roster.value.presets : [];
-  const fallback = entries.find((entry) => entry && entry.isDefault === true);
-  if (fallback === undefined || typeof fallback.id !== "string") return t("service.hostDefaultMissing");
+  const eligible = entries.filter((entry) => entry && typeof entry.id === "string"
+    && entry.id.length > 0
+    && entry.id !== PRESET_FALLBACK
+    && entry.id !== WSL_EXEC_HOST_PRESET
+    && !isNonWorkspacePreset(entry.id));
+  const fallback = eligible.find((entry) => entry.isDefault === true)
+    ?? eligible.find((entry) => entry.id === "ptc")
+    ?? eligible[0]
+    ?? { id: "ptc" };
+  const fallbackId = typeof fallback?.id === "string" ? fallback.id : "ptc";
   const workspace = workspaces.list.getSnapshot().items.find((item) => item.workspaceId === workspaceId);
   if (workspace === undefined) return undefined;
   /** @type {string | undefined} */
@@ -105,7 +121,7 @@ export const switchWorkspaceSessions = async (ctx, workspaceId) => {
     // A blank session still accepts a preset; one that started a turn keeps
     // the history it was produced under, and the host refuses the switch.
     if (summary === undefined || summary.blank !== true) continue;
-    const answer = await presets.select(sessionId, fallback.id);
+    const answer = await presets.select(sessionId, fallbackId);
     if (answer.ok !== true && failure === undefined) failure = answer.error?.message ?? t("service.presetSwitchFailed");
   }
   return failure;

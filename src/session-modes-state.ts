@@ -14,6 +14,7 @@ export interface SessionModeConversionEntry {
   readonly mode: RepairTarget;
   readonly state: SessionModeConversionState;
   readonly reason?: string;
+  readonly reloadRequired?: boolean;
   readonly updatedAt: string;
 }
 

@@ -101,7 +101,18 @@ const harness = ({ sessions: summaries = {}, workspacePath = WINDOWS, defaultId 
     create: async (/** @type {any} */ opts) => { created.push(opts); return "new-session"; },
   };
   const presets = {
-    list: async () => ({ ok: true, value: { presets: [{ id: "wsl", isDefault: defaultId === "wsl" }, { id: "ptc", isDefault: defaultId === "ptc" }, { id: "standard", isDefault: defaultId === "standard" }, { id: "minimal" }] } }),
+    list: async () => ({
+      ok: true,
+      value: {
+        presets: [
+          { id: "wsl", isDefault: defaultId === "wsl" },
+          { id: "ptc", isDefault: defaultId === "ptc" },
+          { id: "standard", isDefault: defaultId === "standard" },
+          { id: "chat", isDefault: defaultId === "chat" },
+          { id: "minimal", isDefault: defaultId === "minimal" },
+        ],
+      },
+    }),
   };
   // Like the real RemoteNamespaceService, select is an own getter-only
   // accessor returning a fresh function per read; plain assignment throws.
@@ -305,13 +316,13 @@ test("a real WSL UNC workspace refuses the experimental ExecHost preset without 
   const restore = installPresetConsentGuards(h.ctx, { prompt });
   await assert.rejects(
     h.sessions.create({ cwd: WSL, agentPreset: "wsl-exec-host" }),
-    /当前目录仍是旧版 WSL 工作区.*标准模式（WSL 旧版）/u,
+    /当前目录仍是旧版 WSL 工作区.*WSL 环境（旧版）/u,
   );
   assert.equal(h.created.length, 0, "no session is created under a substituted preset");
 
   const refused = await h.ctx.get("remote:agentPresets").select("distro", "wsl-exec-host");
   assert.equal(refused.ok, false, "the preset switch reports a refusal");
-  assert.match(refused.error.message, /当前目录仍是旧版 WSL 工作区.*标准模式（WSL 旧版）/u);
+  assert.match(refused.error.message, /当前目录仍是旧版 WSL 工作区.*WSL 环境（旧版）/u);
   assert.deepEqual(refused.error.details, {}, "the refusal carries the details object the selector reads");
   assert.equal(h.selected.length, 0, "the Host never receives a different preset");
   assert.equal(prompt.get(), null, "the refusal asks no Windows-access consent question");
@@ -399,4 +410,30 @@ test("fallback host preset uses registry default dynamically and falls back to p
   assert.equal(await pending3, "new-session");
   assert.equal(h3.created.at(-1)?.agentPreset, "standard");
   restore3();
+});
+
+test("chat and minimal pass through on remote placeholders and are skipped as host fallback", async () => {
+  const remote = "C:\\Users\\you\\.dsh\\data\\client-ui-exec-host\\workspaces\\0123456789abcdef\\proj";
+  const winDir = "C:\\Users\\you\\project";
+  for (const preset of ["chat", "minimal"]) {
+    const h = harness({ sessions: { blank: { cwd: remote } }, defaultId: preset });
+    const prompt = createConsentStore();
+    const restore = installPresetConsentGuards(h.ctx, { prompt });
+    await h.ctx.get("sessions").create({ cwd: remote, agentPreset: preset });
+    assert.equal(h.created.at(-1)?.agentPreset, preset, `explicit ${preset} passes through on placeholder`);
+    await h.ctx.get("sessions").create({ cwd: remote });
+    assert.equal(h.created.at(-1)?.agentPreset, undefined, `omitted preset with ${preset} default passes through`);
+    await h.ctx.get("remote:agentPresets").select("blank", preset);
+    assert.deepEqual(h.selected.at(-1), ["blank", preset], `selecting ${preset} passes through on placeholder`);
+
+    const pending = h.ctx.get("sessions").create({ cwd: winDir, agentPreset: "wsl" });
+    await tick();
+    const ask = prompt.get();
+    assert.ok(ask !== null);
+    assert.equal(ask.hostPreset, "ptc", `${preset} default is skipped in favor of ptc`);
+    prompt.answer(ask.id, "native");
+    await pending;
+    assert.equal(h.created.at(-1)?.agentPreset, "ptc");
+    restore();
+  }
 });

@@ -199,6 +199,19 @@ interface SkillReadFs {
  */
 export declare const skillRootProblems: (fs: SkillReadFs, cwd: string) => Promise<string[]>;
 /**
+ * The advisory for host user-skill roots the distro cannot see, or undefined
+ * when there is nothing to report. A distro-native (Layer B placeholder)
+ * session reads host user roots through `wsl-host-skills`, which needs a
+ * `/mnt/<drive>` view; a Host session (UNC or drive cwd) reads them through
+ * the host fs and needs no mapping.
+ * @param distroNative - whether the session runs inside a distro.
+* @param env - the environment `DSH_HOME` / `DSH_AGENTS_HOME` come from.
+* @param home - the host user home.
+* @param exists - existence probe for the roots.
+* @returns the advisory, remedy included, or undefined.
+*/
+export declare function hostSkillRootMappingAdvisory(distroNative: boolean, env?: Readonly<Record<string, string | undefined>>, home?: string, exists?: (path: string) => boolean): string | undefined;
+/**
  * Mount the preflight service.
  *
  * @param ctx - the cordis context.

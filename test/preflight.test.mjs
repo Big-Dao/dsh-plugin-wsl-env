@@ -14,12 +14,15 @@
 
 import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import test from "node:test";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../lib/preflight.js";
 import { skillRootProblems } from "../lib/preflight.js";
+import { hostSkillRootMappingAdvisory } from "../lib/preflight.js";
 import { bwrapFailure } from "../lib/sandbox-core.js";
 
 if (process.platform === "win32") {
@@ -619,6 +622,46 @@ await check("the skill-root notice uses its own name and never clobbers the bloc
   assert.equal([...contexts.keys()].filter((name) => name === "wsl-preflight").length, 1, "the skill notice did not overwrite the sandbox warning");
   assert.equal(f.warns.some((line) => /skill roots cannot be read/u.test(line)), true);
   assert.equal(f.warns.some((line) => /bwrap is not usable/u.test(line)), true);
+});
+
+test("hostSkillRootMappingAdvisory reports only distro-native sessions and only unmapped existing roots", () => {
+  const env = { DSH_AGENTS_HOME: "/opt/agents" };
+  const agentsRoot = join("/opt/agents", "skills");
+  assert.equal(hostSkillRootMappingAdvisory(false, env, "/home/u", (p) => p === agentsRoot), undefined, "a Host session reads host roots through the host fs; no mapping needed");
+  assert.equal(hostSkillRootMappingAdvisory(true, env, "/home/u", () => false), undefined, "nothing unmapped exists");
+  const advisory = hostSkillRootMappingAdvisory(true, env, "/home/u", (p) => p === agentsRoot);
+  assert.match(advisory ?? "", /no-wsl-mount-mapping/u);
+  assert.match(advisory ?? "", /DSH_AGENTS_HOME/u, "the remedy is in the advisory");
+});
+
+test("a distro-native session is told which host skill roots have no /mnt mapping", async () => {
+  // A Layer B placeholder workspace: the header cwd is a Windows placeholder
+  // path that maps through the store, which is what marks the session distro-native.
+  const store = join(dir, "store");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "wsl-ubuntu", cwd: "/home/u/project", directory: "project" }));
+  const wslPath = await fakeWsl("wsl-preloadmap.exe", join(dir, "absent-map"));
+  const f = fakeCtx();
+  /** @type {Array<{name: string, order: number, text: () => string}>} */
+  const contexts = [];
+  /** @type {(names: string[], install: (scope: { systemPrompt: { context: (entry: { name: string, order: number, text: () => string }) => unknown } }) => void) => void} */
+  const injectPrompt = (_names, install) => install({ systemPrompt: { context: (entry) => contexts.push(entry) } });
+  const previous = process.env.DSH_AGENTS_HOME;
+  // The provider reads `<DSH_AGENTS_HOME>/skills`: an existing POSIX root with no
+  // drive letter is exactly the unmapped root the advisory names.
+  mkdirSync(join(dir, "skills"));
+  process.env.DSH_AGENTS_HOME = dir;
+  try {
+    await apply(/** @type {never} */ (wireCtx(f)), { distro: "ubuntu", wslPath, sandbox: true, remoteWorkspaceStore: store });
+    await f.fire({ agent: { id: "a-map", session: { header: { cwd: placeholder } }, ctx: { inject: injectPrompt } } }, 250);
+    const entry = contexts.find((candidate) => candidate.name === "wsl-preflight-skill-roots-mapping");
+    assert.ok(entry, "the mapping notice landed in the session");
+    assert.match(entry.text(), /no-wsl-mount-mapping/u);
+  } finally {
+    if (previous === undefined) delete process.env.DSH_AGENTS_HOME;
+    else process.env.DSH_AGENTS_HOME = previous;
+  }
 });
 
 await rm(dir, { recursive: true, force: true });

@@ -10,6 +10,8 @@ import { Context } from "@deepseek-ai/cordis";
 import { defineTool, ToolsService } from "@deepseek-ai/dsh-tools";
 import { apply, promoteToolDefinition, remoteRunCodeDenial } from "../lib/run-code-guard.js";
 import { markWslPtcRuntimeActive } from "../lib/ptc-wsl-bridge.js";
+import { registerWslHost } from "../lib/environment-watch.js";
+import { isWslHost } from "../lib/wsl-hosts.js";
 
 test("run_code is denied only for remote workspace placeholders", () => {
   const root = mkdtempSync(join(tmpdir(), "dsh-run-code-guard-"));
@@ -686,4 +688,23 @@ test("the ref-counted active marker survives overlapping registrations", async (
   assert.equal(isWslPtcRuntimeActive(carrier), true, "an HMR replacement keeps the marker alive");
   second();
   assert.equal(isWslPtcRuntimeActive(carrier), false);
+});
+
+test("a registered custom host passes the run_code guard where the convention alone refuses it", () => {
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  const ctx = { get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : undefined };
+  const config = /** @type {any} */ ({ remoteWorkspaceStore: "" });
+  const host = { id: "my-distro", cwd: "/home/u/project" };
+  assert.notEqual(remoteRunCodeDenial(config, "run_code", host.cwd, host), undefined, "the bare default knows only the wsl- convention");
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  assert.equal(
+    remoteRunCodeDenial(config, "run_code", host.cwd, host, undefined, { wslPtcActive: true, isWslHost: (hostId) => isWslHost(ctx, hostId) }),
+    undefined,
+    "with the registry behind the predicate the WSL ptc runtime may run it",
+  );
+  assert.match(
+    remoteRunCodeDenial(config, "run_code", host.cwd, host, undefined, { isWslHost: (hostId) => isWslHost(ctx, hostId) }) ?? "",
+    /execution host my-distro/u,
+    "and without the ptc runtime it is denied by name",
+  );
 });

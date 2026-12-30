@@ -100,7 +100,7 @@ interface WorkingDirectorySlice {
 export interface RemoteRunCodeDenialOptions {
     /** True only when `ptc-runtime-wsl` is active in this composition root. */
     readonly wslPtcActive?: boolean;
-    /** Optional host-handle predicate; defaults to `/^wsl-/iu`. */
+    /** Optional host-handle predicate; callers that hold a ctx pass isWslHostHandle, which consults the WSL host registry. The bare default is the wsl-<distro> convention for callers without a context. */
     readonly isWslHost?: (hostId: string) => boolean;
 }
 /**

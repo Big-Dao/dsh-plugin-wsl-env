@@ -71,5 +71,7 @@ export declare class WorkspaceMigrationService {
     rollback(workspaceId: string): Promise<WorkspaceMigrationStatus>;
     dispose(): void;
 }
+/** Whether any WSL execution host is registered, by record or by the `wsl-` convention. */
+export declare function hasWslHost(ctx: Context): boolean;
 export declare function apply(ctx: Context, config: WorkspaceMigrationConfig): void;
 export {};

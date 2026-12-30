@@ -14,13 +14,14 @@
 
 import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import test from "node:test";
+import { after, test } from "node:test";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../lib/preflight.js";
+import { registerWslHost } from "../lib/environment-watch.js";
 import { skillRootProblems } from "../lib/preflight.js";
 import { hostSkillRootMappingAdvisory } from "../lib/preflight.js";
 import { bwrapFailure } from "../lib/sandbox-core.js";
@@ -110,6 +111,17 @@ const wireCtx = (f) => ({
   /** @param {string} name - the service name. */
   get: (name) => name === "agents" ? f.agents : name === "fs" ? f.fs : undefined,
   on: f.on,
+});
+
+/**
+ * `wireCtx`, plus an `execHosts` face so the WSL host registry is reachable.
+ * @param {ReturnType<typeof fakeCtx>} f - the stand-in.
+ * @param {object} execHosts - the registry carrier.
+ * @returns {Record<string, unknown>} the apply-ready context.
+ */
+const wireCtxWithHosts = (f, execHosts) => ({
+  ...wireCtx(f),
+  get: (/** @type {string} */ name) => name === "execHosts" ? execHosts : /** @type {{ get: (name: string) => unknown }} */ (wireCtx(f)).get(name),
 });
 
 /**
@@ -667,5 +679,35 @@ test("a distro-native session is told which host skill roots have no /mnt mappin
   }
 });
 
-await rm(dir, { recursive: true, force: true });
-summary("preflight");
+test("a placeholder host registered under a custom handle resolves its distro through the registry", async () => {
+  const store = join(dir, "store-custom");
+  const placeholder = join(store, "0123456789abcdef", "project");
+  mkdirSync(placeholder, { recursive: true });
+  writeFileSync(join(store, "0123456789abcdef.json"), JSON.stringify({ host: "my-distro", cwd: "/home/u/project", directory: "project" }));
+  const execHosts = { list: () => [{ handle: "my-distro" }] };
+  registerWslHost(execHosts, "my-distro", "ubuntu");
+  // The fake wsl.exe appends every argv to a log so the distro actually probed can be asserted.
+  const wslPath = join(dir, "wsl-precustom.exe");
+  await writeFile(wslPath, '#!/bin/sh\nprintf "%s\\n" "$*" >> "' + join(dir, 'custom-invocations.log') + '"\ncase "$*" in\n  *--running*) printf "ubuntu\\r\\n" ;;\n  *loginctl*) printf "ok" ;;\n  *) exit 0 ;;\nesac\n', { mode: 0o755 });
+  const f = fakeCtx();
+  try {
+    await apply(/** @type {never} */ (wireCtxWithHosts(f, execHosts)), { distro: "", wslPath, sandbox: true, remoteWorkspaceStore: store });
+    await f.fire({ agent: { id: "a-custom", session: { header: { cwd: placeholder } }, ctx: { inject: () => {} } } });
+    const log = () => join(dir, "custom-invocations.log");
+    // Gate on the condition, never a fixed delay: poll until the log names the distro.
+    await waitFor(() => existsSync(log()) && readFileSync(log(), "utf8").includes("-d ubuntu"));
+    const invocations = readFileSync(log(), "utf8").split(/\r?\n/u).filter((line) => line.length > 0);
+    assert.ok(!invocations.some((args) => /-d my-distro/u.test(args)), "the handle itself is never mistaken for the distro");
+  } finally {
+    rmSync(store, { recursive: true, force: true });
+  }
+});
+
+// `node:test` runs the queued test() bodies while this module is still
+// evaluating, so a top-level `await rm(dir)` here races them and can delete a
+// test's scratch directory mid-flight (observed as a flaky mapping notice).
+// The after() hook runs once every test has settled.
+after(async () => {
+  await rm(dir, { recursive: true, force: true });
+  summary("preflight");
+});

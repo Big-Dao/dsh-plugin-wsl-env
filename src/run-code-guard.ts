@@ -355,27 +355,21 @@ function workingDirectoryOf(ctx: Context): WorkingDirectorySlice | undefined {
   }
 }
 
+/**
+ * Whether `hostId` is one of this plugin's WSL execution hosts, per the shared
+ * registry query. The former placeholder-marker source was retired as
+ * tautological: it only vouched for a marker whose host already satisfied
+ * `isWslHost`, which is the whole answer. `_config`, `_cwd` and `_localPath`
+ * stay in the signature for the ten call sites.
+ */
 function isWslHostHandle(
   ctx: Context,
-  config: RunCodeGuardConfig,
+  _config: RunCodeGuardConfig,
   hostId: string,
-  cwd: string,
-  localPath: string | undefined,
+  _cwd: string,
+  _localPath: string | undefined,
 ): boolean {
-  if (isWslHost(ctx, hostId)) return true;
-  // A placeholder marker naming this host vouches for it even when the registry
-  // is not mounted (the `environment-wsl` row may be disabled).
-  const store = resolveRemoteWorkspaceStore(config.remoteWorkspaceStore);
-  for (const candidate of [cwd, localPath]) {
-    if (typeof candidate !== "string" || candidate.length === 0) continue;
-    try {
-      const mapped = mapRemoteWorkspaceLocalPathSync(store, candidate);
-      if (mapped !== undefined && mapped.host === hostId && isWslHost(ctx, mapped.host)) return true;
-    } catch {
-      // Unreadable markers fail closed below.
-    }
-  }
-  return false;
+  return isWslHost(ctx, hostId);
 }
 
 /**

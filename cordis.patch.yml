@@ -363,6 +363,15 @@
         # 远程占位仓库；空值使用默认位置，远程占位会话也运行 bwrap/会话预检。
         remoteWorkspaceStore: ''
 
+    # Layer B user skills from the Windows host. On a WSL execution host the
+    # agent's only machine is the distro, so upstream skill-filesystem reads
+    # user roots from the distro home — where a desktop install keeps none.
+    # This provider exposes the Windows host's user skills inside the WSL
+    # namespace for that exact lookup shape; standard and switchable sessions
+    # are untouched (upstream already reads host roots for them).
+    - id: wsl-host-skills
+      name: 'dsh-plugin-wsl-env/wsl-host-skills'
+
     # Distro-native working directory in the runtime context: rewrite the
     # `working-directory:current` entry so a distro session reads its cwd as
     # the POSIX path its own commands use (`/home/...`) instead of the host

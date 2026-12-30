@@ -1,0 +1,145 @@
+/**
+ * Windows-host user skills for Layer B (execution-host) sessions.
+ *
+ * When a Layer B agent's only machine is the WSL execution host, upstream
+ * `@deepseek-ai/dsh-tool-skill` sets `hostIsOnlyMachine` and
+ * `@deepseek-ai/dsh-skill-filesystem` reads user roots from that machine's
+ * home: `/home/<distro-user>/.dsh/skills` and `~/.agents/skills`. A desktop
+ * install keeps its user skills on the Windows host instead, so the distro
+ * roots are absent and every user skill silently drops out of the catalog.
+ *
+ * This row registers one additional skill provider for that exact lookup
+ * shape. It delegates discovery and parsing to the real upstream filesystem
+ * provider configured with the Windows host user directories, then re-labels
+ * each result with the execution-host handle and the `/mnt/<drive>/…` Linux
+ * path the distro sees, so `dsh-tool-skill`'s only-machine resource check
+ * accepts it. Standard sessions, switchable sessions, and non-WSL execution
+ * hosts receive nothing from this provider: upstream already scans host roots
+ * for them, or their own machine home is the right root.
+ *
+ * This is a TypeScript source built to `lib/wsl-host-skills.js`; edit THIS
+ * file and run `pnpm run build` — the artifact under `lib/` is generated, and
+ * `pnpm test` fails when it drifts.
+ *
+ * @module dsh-plugin-wsl-env/wsl-host-skills
+ */
+import type { Context } from "@deepseek-ai/cordis";
+/** Loader row identity. */
+export declare const name = "wsl-host-skills";
+/** Skill provider name registered on `ctx.skills`; also shown in skill definitions. */
+export declare const WSL_HOST_SKILL_PROVIDER = "wsl-host-user-skills";
+/** Structural copy of the upstream skill caller context this provider reads. */
+interface SkillLookupOptions {
+    readonly cwd?: string | undefined;
+    readonly host?: string | undefined;
+    readonly hostIsOnlyMachine?: boolean | undefined;
+    readonly signal?: AbortSignal | undefined;
+}
+/** Structural copy of the upstream resource base. */
+type SkillResourceBase = {
+    readonly kind: "directory";
+    readonly path: string;
+    readonly host?: string;
+} | {
+    readonly kind: "url";
+    readonly url: string;
+} | {
+    readonly kind: "opaque";
+    readonly description: string;
+};
+/** Structural copy of one upstream skill candidate. */
+interface SkillCandidate {
+    readonly path?: string;
+    readonly name: string;
+    readonly description: string;
+    readonly whenToUse?: string;
+    readonly invocation: {
+        readonly modelInvocable: boolean;
+        readonly userInvocable: boolean;
+    };
+    readonly source: string;
+    readonly provider: string;
+    readonly resourceBase?: SkillResourceBase;
+    readonly rank: number;
+    readonly locator: unknown;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+}
+/** Structural copy of one loaded upstream skill definition. */
+interface SkillDefinition {
+    readonly path?: string;
+    readonly name: string;
+    readonly description: string;
+    readonly whenToUse?: string;
+    readonly invocation: {
+        readonly modelInvocable: boolean;
+        readonly userInvocable: boolean;
+    };
+    readonly source: string;
+    readonly provider: string;
+    readonly resourceBase?: SkillResourceBase;
+    readonly content: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+}
+/** Provider lifecycle handed in by `ctx.skills.registerProvider`. */
+interface SkillProviderControl {
+    readonly signal: AbortSignal;
+    readonly invalidate: () => void;
+}
+/** Minimal provider contract shared with upstream `dsh-skill`. */
+interface SkillProvider {
+    readonly name: string;
+    list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | {
+        readonly candidates: readonly SkillCandidate[];
+        readonly complete: boolean;
+    }>;
+    get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+}
+/** Operations the wrapped upstream filesystem provider exposes to this module. */
+interface InnerSkillProvider {
+    list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | {
+        readonly candidates: readonly SkillCandidate[];
+        readonly complete: boolean;
+    }>;
+    get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+}
+/** Module shape of `@deepseek-ai/dsh-skill-filesystem` read at runtime. */
+export interface SkillFilesystemModule {
+    readonly FileSystemSkillProvider: new (ctx: Context, control: SkillProviderControl, config: {
+        readonly providerName: string;
+        readonly includeDefaultRoots: boolean;
+        readonly customSkillDirs: string[];
+        readonly watch: boolean;
+    }) => InnerSkillProvider;
+}
+/** Test and environment seams for {@link createWslHostSkillsProvider}. */
+export interface HostUserSkillsOptions {
+    /** Windows user home; defaults to `os.homedir()`. */
+    readonly home?: string;
+    /** Environment read for `DSH_HOME` / `DSH_AGENTS_HOME`; defaults to `process.env`. */
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    /** Explicit DSH home; defaults to `$DSH_HOME` or `<home>/.dsh`. */
+    readonly dshHome?: string;
+    /** Explicit shared agents home; defaults to `$DSH_AGENTS_HOME` or `<home>/.agents`. */
+    readonly agentsHome?: string;
+    /** Windows path → the distro's view of it; defaults to `/mnt/<drive>/…`. */
+    readonly toLinuxPath?: (windowsPath: string) => string | undefined;
+    /** Whether a host handle names a WSL execution host; defaults to the plugin handle convention. */
+    readonly isWslHost?: (ctx: Context, host: string) => boolean;
+}
+/**
+ * Create the Windows-host user-skills provider for WSL-only-machine lookups.
+ * @param ctx - plugin context, read only for WSL handle detection and warning logs.
+ * @param control - provider lifecycle handed in by `ctx.skills.registerProvider`.
+ * @param skillFilesystem - the real upstream `@deepseek-ai/dsh-skill-filesystem` module.
+ * @param options - environment and path seams; production leaves this empty.
+ * @returns a skill provider that is inert outside WSL-only-machine lookups.
+ */
+export declare function createWslHostSkillsProvider(ctx: Context, control: SkillProviderControl, skillFilesystem: SkillFilesystemModule, options?: HostUserSkillsOptions): SkillProvider;
+/**
+ * Mount the row: register the Windows-host user-skills provider whenever the
+ * harness provides `ctx.skills`. A host without the skills service, or without
+ * the upstream filesystem provider package, keeps the row a no-op.
+ * @param ctx - the row's composition context.
+ */
+export declare function apply(ctx: Context): void;
+export {};

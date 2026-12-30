@@ -23,6 +23,10 @@ archive for its decade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Layer B sessions now discover Windows-host user skills (`~/.dsh/skills`, `~/.agents/skills`).** A WSL-only-machine skill lookup previously read user roots from the distro home, which a desktop install does not populate, so every user skill silently vanished from the catalog. New global row `wsl-host-skills` (`src/wsl-host-skills.ts`) registers an additional `ctx.skills` provider only for WSL-only-machine lookups: it delegates discovery and parsing to the real upstream `FileSystemSkillProvider` over the Windows host user directories, then relabels each candidate with the WSL execution-host handle and `/mnt/<drive>/…` path. Standard, switchable and non-WSL lookups are untouched. Added `test/wsl-host-skills.test.mjs`.
+
 ## [0.48.0-alpha.2] - 2026-12-30
 
 Prerelease iteration on the DSH `0.4.1-alpha.1` line. It continues to publish to npm **`next`** without moving `latest` off `0.47.0`; DSH `0.4.0-rc.1–rc.2` users stay on `0.47.0` (`@latest` / `@dsh-0.4.0`). `0.48.0` becomes the `latest` line only when DSH `0.4.1` moves to rc/stable.

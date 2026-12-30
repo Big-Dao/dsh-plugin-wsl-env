@@ -17,6 +17,12 @@
  * hosts receive nothing from this provider: upstream already scans host roots
  * for them, or their own machine home is the right root.
  *
+ * Host roots are ranked one step below the distro's same-source roots (399 / 499
+ * against upstream's 400 / 500) so the host copy wins a same-name tie, and the
+ * wrapped provider watches them: a change under a host root invalidates the
+ * catalog through the provider control until {@link SkillProvider.dispose} closes
+ * the watchers.
+ *
  * This is a TypeScript source built to `lib/wsl-host-skills.js`; edit THIS
  * file and run `pnpm run build` — the artifact under `lib/` is generated, and
  * `pnpm test` fails when it drifts.
@@ -93,6 +99,8 @@ interface SkillProvider {
         readonly complete: boolean;
     }>;
     get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+    /** Close the wrapped provider's watchers; the registry calls it on dispose. */
+    dispose(): Promise<void>;
 }
 /** Operations the wrapped upstream filesystem provider exposes to this module. */
 interface InnerSkillProvider {
@@ -101,6 +109,7 @@ interface InnerSkillProvider {
         readonly complete: boolean;
     }>;
     get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+    dispose(): Promise<void>;
 }
 /** Module shape of `@deepseek-ai/dsh-skill-filesystem` read at runtime. */
 export interface SkillFilesystemModule {

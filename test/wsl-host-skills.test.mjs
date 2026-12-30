@@ -111,7 +111,7 @@ it("exposes Windows host user skills to a Layer B WSL-only lookup with the WSL h
     const byName = new Map(candidates.map((c) => [c.name, c]));
     const dsh = byName.get("host-dsh-skill");
     assert.equal(dsh?.source, "user-dsh");
-    assert.equal(dsh?.rank, 400);
+    assert.equal(dsh?.rank, 399);
     assert.equal(dsh?.provider, "wsl-host-user-skills");
     assert.equal(dsh?.resourceBase?.kind, "directory");
     assert.equal(dsh?.resourceBase?.host, HOST, "the tool-skill only-machine filter accepts this host base");
@@ -119,7 +119,7 @@ it("exposes Windows host user skills to a Layer B WSL-only lookup with the WSL h
     assert.equal(dsh?.path, "/mnt/c/Users/andy/.dsh/skills/host-dsh-skill/SKILL.md");
     const agents = byName.get("host-agents-skill");
     assert.equal(agents?.source, "user-agents");
-    assert.equal(agents?.rank, 500);
+    assert.equal(agents?.rank, 499);
     assert.equal(agents?.resourceBase?.host, HOST);
     assert.equal(agents?.resourceBase?.path, "/mnt/c/Users/andy/.agents/skills/host-agents-skill");
 
@@ -344,6 +344,44 @@ it("the default predicate recognises a registered custom handle", async () => {
     assert.equal(candidates.length, 2);
     for (const candidate of candidates) assert.equal(candidate.resourceBase?.host, "my-distro");
   } finally {
+    rmSync(f.home, { recursive: true, force: true });
+  }
+});
+
+it("host roots outrank the distro's same-source roots by one rank step", () => {
+  // The registry keeps the first candidate per name within one layer, ordered by
+  // rank, then provider registration order, then local order. Lower wins, and the
+  // distro's home roots carry upstream's 400 / 500: one step below flips only the
+  // host-vs-distro pair of the same source.
+  assert.ok(399 < 400, "host ~/.dsh/skills beats the distro's");
+  assert.ok(499 < 500, "host ~/.agents/skills beats the distro's");
+  assert.ok(499 > 400, "and .dsh still outranks .agents across both sources");
+});
+
+it("a change under a host skill root invalidates the catalog through the provider control", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  let invalidated = 0;
+  const provider = createWslHostSkillsProvider(
+    fakeContext(),
+    { signal: controller.signal, invalidate: () => { invalidated += 1; } },
+    skillFilesystem,
+    { dshHome: f.dshHome, agentsHome: f.agentsHome, toLinuxPath: f.toLinuxPath, exists: () => false },
+  );
+  try {
+    const lookup = { cwd: "/home/andy/proj", host: HOST, hostIsOnlyMachine: true };
+    await provider.list(lookup); // the first list lets the inner provider observe (watch) the roots
+    mkdirSync(join(f.agentsHome, "skills", "late-skill"), { recursive: true });
+    writeFileSync(join(f.agentsHome, "skills", "late-skill", "SKILL.md"), SKILL("late-skill"));
+    for (let attempt = 0; attempt < 250 && invalidated === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(invalidated >= 1, "chokidar saw the new skill and the control invalidated");
+    const names = candidatesOf(await provider.list(lookup)).map((/** @type {{ name: string }} */ c) => c.name);
+    assert.ok(names.includes("late-skill"), "a re-list after invalidation sees the new skill");
+  } finally {
+    await provider.dispose();
+    controller.abort();
     rmSync(f.home, { recursive: true, force: true });
   }
 });

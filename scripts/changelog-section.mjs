@@ -8,6 +8,9 @@
  * The workflow writes the result to a file for `gh release create --notes-file`;
  * the manual path in docs/RELEASING.md prints it. It exits non-zero when the section
  * is missing, which is what catches "version bumped, changelog forgotten".
+ *
+ * A bilingual section (R12: every version from 0.48.0-alpha.2 on) comes out as
+ * written, `### 中文` first, then `### English`; the Release notes carry both.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

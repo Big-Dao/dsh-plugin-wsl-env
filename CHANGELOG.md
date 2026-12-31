@@ -41,8 +41,8 @@ archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every secti
 
 #### 变更
 
-- **fork PR 现在也跑 Windows unit leg。** 对于来自 fork 的 PR，`ci.yml` 不再跳过其 `windows-latest` leg：该 job 不持有任何 secret，托管 runner 对这个公开仓库免费，而这一空隙曾让一个仅 Windows 可见的回归无人察觉地进入 `main`（#195）。新增回归测试把这道门钉死。
-- **同名 Layer B skill 现在解析到 Windows 宿主副本。** `wsl-host-skills` 把宿主候选重新标注在比发行版同源根低一级的排名上（399 vs 400，499 vs 500）；此前发行版副本获胜仅仅是因为上游 provider 先注册，而且没有任何文档说明这一点。在两个来源中，`.dsh/skills` 仍然排在 `.agents/skills` 之前。
+- **fork PR 现在也跑 Windows unit leg。** 对于来自 fork 的 PR，`ci.yml` 不再跳过其 `windows-latest` leg：该 job 不持有任何 secret，托管 runner 对这个公开仓库免费，而这一空隙曾让一个仅在 Windows 上出现的回归无人察觉地进入 `main`（#195）。新增回归测试把这道门钉死。
+- **同名 Layer B skill 现在解析到 Windows 宿主副本。** `wsl-host-skills` 把宿主候选重新标注在比发行版同源根低一级的排名上(399 vs 400, 499 vs 500)；此前发行版副本获胜仅仅是因为上游 provider 先注册，而且没有任何文档说明这一点。在两个来源中，`.dsh/skills` 仍然排在 `.agents/skills` 之前。
 
 #### 修复
 
@@ -94,7 +94,7 @@ DSH `0.4.1-alpha.1` 线上的预发布迭代。它继续发布到 npm **`next`**
 
 #### 验证
 
-- 本检出于 2026-12-30 的本地门禁，在带 `bwrap` `0.11.1` 的真实 WSL 发行版内运行：
+- 本检出（2026-12-30）上的本地门禁，在带 `bwrap` `0.11.1` 的真实 WSL 发行版内运行：
   - `test:coverage`：**1001 个测试——993 通过，0 失败，8 跳过**（8 个依赖环境的内核 `bwrap` 跳过：工作区无法放到临时区之外，且 `/dev/kvm` 不存在）；全局行/分支/函数 **93.16% / 86.83% / 88.37%**（134 个发布模块中有 131 个被测量 + 4 个在允许清单上，每个模块都越过 85/70/60 下限）
   - `test:browser`（无头 Chromium）：**62/62 通过，0 失败，0 跳过**（`client-coverage`：20 个文件，行 **94.4%**，函数 **89.6%**）
   - 真机 `run_code` 端到端：真实的上游 `NodePtcRuntime`（`vendor/cordis` 构建）由 `ptc-runtime-wsl` 包装，worker 通过启动器在内核 `bwrap` 配置内启动——`workspace-write` 在工作区内写入并在 `/opt` 上得到 `EROFS`（`enforcement: "partial"`），`read-only` 在工作区内也得到 `EROFS`，保留的变量在同一所有者的两次运行之间存活，嵌套的 `tools.*` 绑定经 fd 7 往返到宿主，Layer B 的 `danger-full-access` 调用在外层配置内仍在 `/opt` 上得到 `EROFS`，本地 cwd 原样直通到宿主运行时

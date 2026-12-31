@@ -40,7 +40,7 @@ await check("the composed batches carry exactly the groups they are asked for", 
   assert.doesNotMatch(bare, /BINFMT=|RESOLV=|DNS=|DNS_GITHUB=|DNS_NODE=|TOOLS_B64=|ARCH=|CACHE_B64=|HOMEEXEC=/u);
   const full = composeBatch({ sandbox: true, session: true, conf: true, net: true, host: true, agent: true });
   for (const key of ["BWRAP=", "BWTEST=", "USERNS=", "USERNS_CLONE=", "USERNS_APPARMOR=", "SOCK_B64=", "PID1=", "SYSTEMD_RUN=", "BINFMT=", "RESOLV=", "DNS=", "DNS_GITHUB=", "DNS_NODE=", "TOOLS_B64=", "ARCH=", "CACHE_B64=", "HOMEEXEC="]) {
-    assert.match(full, new RegExp(key.replace(/[$]/gu, "\\$"), "u"), `${key} missing from the full batch`);
+    assert.ok(full.includes(key), `${key} missing from the full batch`);
   }
   // getent rides its own timeout so a dead resolver cannot hold the batch.
   assert.match(full, /timeout 5 getent hosts/u);

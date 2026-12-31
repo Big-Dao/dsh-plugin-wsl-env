@@ -617,7 +617,7 @@ test("validatePtcProcessBundle demands the worker entry symbols", () => {
 });
 
 test("resolveDefaultPtcProcessPath prefers the explicit path and reports an unresolvable package", () => {
-  assert.equal(resolveDefaultPtcProcessPath({ bootstrapPath: "  /opt/process.js  " }), "/opt/process.js".replace("/opt", "/opt"));
+  assert.equal(resolveDefaultPtcProcessPath({ bootstrapPath: "  /opt/process.js  " }), "/opt/process.js");
   const dir = mkdtempSync(join(tmpdir(), "dsh-ptc-resolve-"));
   try {
     const anchor = join(dir, "package.json");

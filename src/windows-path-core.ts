@@ -60,7 +60,13 @@ export function parseMappedDriveRecord(value: unknown): WslDriveMapping | undefi
   if (typeof device !== "string" || typeof provider !== "string") return undefined;
   if (!/^[A-Za-z]:$/u.test(device.trim())) return undefined;
   const drive = device.trim().toUpperCase();
-  const unc = provider.trim().replace(/[\\/]+$/u, "");
+  // Walk the separators off instead of `/[\\/]+$/`: that regex backtracks
+  // quadratically on a long run of separators, and this module stays free of
+  // imports, so `paths.js` is not an option here.
+  const providerTrimmed = provider.trim();
+  let end = providerTrimmed.length;
+  while (end > 0 && (providerTrimmed[end - 1] === "/" || providerTrimmed[end - 1] === "\\")) end -= 1;
+  const unc = providerTrimmed.slice(0, end);
   const providerPath = parseWslUnc(unc);
   if (providerPath === undefined) return undefined;
   // A drive mapped to a subdirectory maps the drive root to that subdirectory.

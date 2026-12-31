@@ -83,6 +83,27 @@ export declare function linuxPathContains(path: string, parent: string): boolean
  */
 export declare function isRelativeWorldPath(value: string): boolean;
 /**
+ * Drop every trailing `/` and `\\` in one pass, without a regex.
+ *
+ * A `/[\\/]+$/` does the same job, but the engine retries the anchor at every
+ * separator it consumed, so a long run of separators costs quadratic time
+ * (CodeQL `js/polynomial-redos`). This walk is linear whatever the input.
+ *
+ * @param value - the string to trim.
+ * @returns the string without its trailing separators; a string of only
+ *   separators becomes empty.
+ */
+export declare function stripTrailingSeparators(value: string): string;
+/**
+ * Drop every trailing `/` in one pass, without a regex; see
+ * {@link stripTrailingSeparators} for why.
+ *
+ * @param value - the string to trim.
+ * @returns the string without its trailing slashes; a string of only slashes
+ *   becomes empty.
+ */
+export declare function stripTrailingSlashes(value: string): string;
+/**
  * Whether a world path is a granted root or lies beneath it, compared in the
  * coordinate system the two spellings share.
  *

@@ -21,14 +21,19 @@ move in a minor release.
    into a new dated section, `## [x.y.z] - YYYY-MM-DD`.
 2. Leave the `## [Unreleased]` heading in place, empty.
 3. Add a one-line introduction to the new section when the release has one theme.
-4. If the new section starts a fourth minor line, move the oldest minor line's
+4. Every section from `0.48.0-alpha.2` on is written Chinese first, then English:
+   a `### 中文` block (「新增 / 变更 / 修复 / 验证」 as `####` headings) followed
+   by an `### English` block (`#### Added / Changed / Fixed / Verification`). Write
+   the Chinese side first, then mirror it; `lint:docs` (R12) fails when the blocks
+   disagree.
+5. If the new section starts a fourth minor line, move the oldest minor line's
    sections, unchanged, into the archive for its decade — for example
    `0.46.0` pushes `0.43.x` into
    [`docs/changelog/CHANGELOG-0.40-0.49.md`](changelog/CHANGELOG-0.40-0.49.md) —
    so the main changelog keeps `## [Unreleased]` plus the three most recent
    minor lines. Add the file to the archive list at the top of the changelog
    the first time a decade is archived.
-5. Bump `version` in [`package.json`](../package.json) to the same number.
+6. Bump `version` in [`package.json`](../package.json) to the same number.
 
 ## 3. Run the gates
 
@@ -362,8 +367,8 @@ gh release create vx.y.z --repo Big-Dao/dsh-plugin-wsl-env \
   --title "vx.y.z - <short title>" --notes-file notes.md --verify-tag
 ```
 
-The notes summarise the changelog section. Mention anything a user must do, such as
-a new required configuration key.
+The notes are the changelog section as written, Chinese first, then English. Mention
+anything a user must do, such as a new required configuration key.
 
 The release workflow's `post-release-package-smoke` job then downloads exactly
 `dsh-plugin-wsl-env@<version>` (never `latest` or a dist tag), checks its

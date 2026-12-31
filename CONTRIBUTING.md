@@ -523,7 +523,11 @@ Windows + WSL machine; unit tests, docs and packaging changes do not.
   prefix and its body names the CI leg that arbitrates it.
 - Explain why in the body. What changed is already visible in the diff.
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change. A
-  change to documentation or to comments does not need one.
+- Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change, first
+  under the matching `#### 新增 / 变更 / 修复` subsection of the `### 中文` block,
+  then mirrored under `#### Added / Changed / Fixed` of the `### English` block;
+  `lint:docs` (R12) rejects a section whose blocks disagree. A change to
+  documentation or to comments does not need one.
 - Keep one topic per commit.
 - In the pull request, say how you tested it. Paste probe output where a probe is
   relevant.

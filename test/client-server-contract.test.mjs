@@ -107,7 +107,7 @@ test("client statusRequest and policyRequest satisfy real loopback HTTP server r
       res.end(Buffer.from(await webRes.arrayBuffer()));
     } catch (error) {
       res.statusCode = 500;
-      res.end(String(error));
+      res.end(String(error instanceof Error ? error.message : error));
     }
   });
 

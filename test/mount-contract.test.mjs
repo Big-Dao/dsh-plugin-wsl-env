@@ -258,7 +258,7 @@ async function listenOver(connection) {
       res.end(Buffer.from(await webRes.arrayBuffer()));
     } catch (error) {
       res.statusCode = 500;
-      res.end(String(error));
+      res.end(String(error instanceof Error ? error.message : error));
     }
   });
   await new Promise((resolve) => { server.listen(0, "127.0.0.1", () => { resolve(undefined); }); });

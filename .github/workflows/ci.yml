@@ -52,22 +52,22 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ["22", "24"]
     steps:
-      # The Windows legs run on GitHub-hosted `windows-latest`; no self-hosted
-      # runner is registered for this repository (2026-11-18). If one is
-      # attached later, give it a custom `self-hosted-wsl` label instead of the
-      # hosted label; this step-level fork gate is what keeps unreviewed PR
-      # code off a shared machine in the meantime.
+      # The Windows legs run on GitHub-hosted `windows-latest`, which this public
+      # repository gets at no cost, and this job holds only `contents: read` with no
+      # secrets — so every pull request, fork or not, runs the full matrix. The
+      # Ubuntu legs already execute the same unreviewed PR code; skipping only the
+      # Windows legs bought nothing but the 2026-12-30 Windows-only regression that
+      # reached `main` unseen (#195, fixed by #196). If a self-hosted Windows+WSL
+      # runner is attached later, gate it by its custom `self-hosted-wsl` label
+      # instead of the hosted label — never by fork.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
           persist-credentials: false
-        if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       - uses: ./.github/actions/setup-pnpm
-        if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
         with:
           node-version: ${{ matrix.node }}
       - run: pnpm test
-        if: ${{ matrix.os != 'windows-latest' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
       # Unit tests compare the WSL presets with a local snapshot; they stayed
       # green when both were refreshed from upstream master while the released
       # rc.4 app did not ship progress-updates. Check against the published

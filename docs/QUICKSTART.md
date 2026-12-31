@@ -70,15 +70,15 @@ distro. The fixed skeleton renders in the host's language
 
 The desktop app has no `dsh` command; open **Plugins** in the sidebar, choose
 **Add plugin**, and enter the exact package name `dsh-plugin-wsl-env` (or
-`dsh-plugin-wsl-env@next` for `0.48.0-alpha.2` on DSH `>= 0.4.1-alpha.1`). That
+`dsh-plugin-wsl-env@next` for `0.48.0-alpha.3` on DSH `>= 0.4.1-alpha.1`). That
 writes the profile's `package.json` and its `dsh.profile.bundles` entry.
 
-Version matrix (checked 2026-12-30):
+Version matrix (checked 2026-12-31):
 
 | DSH version | Plugin version / dist-tag | Note |
 |---|---|---|
-| `>= 0.4.1-alpha.1` | `0.48.0-alpha.2` (`@next`) | Use `dsh-plugin-wsl-env@next` (`@deepseek-ai/dsh@alpha` for CLI) |
-| `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0` (`@latest` / `@dsh-0.4.0`) | Pin `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (Discover market auto-picks); uninstall first before downgrading from `0.48.0-alpha.2` |
+| `>= 0.4.1-alpha.1` | `0.48.0-alpha.3` (`@next`) | Use `dsh-plugin-wsl-env@next` (`@deepseek-ai/dsh@alpha` for CLI) |
+| `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0` (`@latest` / `@dsh-0.4.0`) | Pin `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (Discover market auto-picks); uninstall first before downgrading from `0.48.0-alpha.3` |
 
 For a profile that already overrides the preset, keep the override as the full
 `preset-wsl` block — `pnpm run preset --check <patch>` fails loudly when a layer

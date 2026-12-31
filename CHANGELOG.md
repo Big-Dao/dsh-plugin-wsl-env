@@ -33,7 +33,13 @@ archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every secti
 
 ## [Unreleased]
 
+## [0.48.0-alpha.3] - 2026-12-31
+
 ### 中文
+
+DSH `0.4.1-alpha.1` 线上的预发布迭代，继续发布到 npm **`next`**。本版让 Layer B 会话发现 Windows 宿主的用户 skill、让自定义 `environment-wsl` 句柄在全链路被识别，并把 WSL relay 失败行的扫描改为线性时间。
+
+> **升级说明：** 同名 Layer B skill 现在解析到 Windows 宿主副本而不是发行版副本；若某个发行版内的 skill 依赖旧的优先级，请把宿主 `~/.dsh/skills`、`~/.agents/skills` 下的同名条目移走或重命名。
 
 #### 新增
 
@@ -52,7 +58,17 @@ archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every secti
 - **自定义 `displayName` 不再被当作发行版名。** `resolveExecHostDistro` 先读取注册表；显示名启发式和 `wsl-<distro>` 约定只适用于未注册的句柄。
 - **宿主用户 skill 的变更无需重启即可看到。** Layer B provider 现在通过上游 provider（chokidar）监视 Windows 宿主 skill 根并转发 `dispose`；变更会使目录失效并在下一次收集时显示出来，而不是只在重启之后。新增的监视与排名用例加入 `test/wsl-host-skills.test.mjs`。
 
+#### 验证
+
+- 本检出（2026-12-31）上的本地门禁，在带 `bwrap` 的真实 WSL 发行版内运行：`test:unit` **1036 个测试——1028 通过，0 失败，8 跳过**（8 个依赖环境的内核 `bwrap` 跳过）；`lint:build`（267 个制品匹配）、`test:syntax`、`lint:style`（17/17 + TS 卫生）、`lint:links`（842/842，0 损坏）、`lint:requirements`（36/42 行引用测试）、`lint:docs`（36 个文件 / 18 对 / 225 个 schema 键，0 漂移，含 R12 双语审计）、`lint:types`。
+- 托管 CI（`b4b871da` 上的 run 52920047319）：19 个 job 全部成功——node 22/24 × ubuntu/windows 的 `unit`、`coverage`、`browser (chromium)`、`native packages`（musl x86_64 + aarch64）、`native agent`、5 个容器的 `shell agent`、4 个发行版的 `Electron runtime cold start`、`bwrap kernel security tests`、`red-before`；`real-machine probes (Windows, WSL when present)` 在托管 runner 上跳过。
+- 未在本检出上运行：关闭应用的真机套件（`bash test/probe/run-all-when-closed.sh --include-fs`），以及 `RELEASING.md` 在执行宿主路由变化时要求的 6-persona 走查与 clean-profile 冷启动冒烟；本版的官方包证据来自 tag 触发的 `candidate-package-smoke` 与 `post-release-package-smoke`。
+
 ### English
+
+Prerelease iteration on the DSH `0.4.1-alpha.1` line, published to npm **`next`** as before. This release lets Layer B sessions discover Windows-host user skills, recognises a custom `environment-wsl` handle everywhere, and scans the WSL relay's failure lines in linear time.
+
+> **Upgrade Notes:** A same-name Layer B skill now resolves to the Windows-host copy instead of the distro copy; if a distro-local skill relied on the old order, move or rename the same-name entry under the host's `~/.dsh/skills` or `~/.agents/skills`.
 
 #### Added
 
@@ -70,6 +86,12 @@ archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every secti
 - **A custom `environment-wsl` `handle:` works everywhere.** The row now records every WSL handle with its distro in a registry the plugin's rows read through shared queries (`src/wsl-hosts.ts`), so LSP, run_code, the ptc runtime, workspace migration, the remote-workspace entry route, the run_code prompt note, the status panel and Layer B user skills recognise a custom handle without the `wsl-` prefix; the `wsl-<distro>` convention and the confined mark stay as the fallbacks when the registry is not mounted. Added `test/remote-workspace-entry-route.test.mjs`, `test/preflight.test.mjs`, `test/cwd-prompt.test.mjs` and `test/status.test.mjs`.
 - **A custom `displayName` no longer passes for a distro name.** `resolveExecHostDistro` reads the registry first; the display-name heuristic and the `wsl-<distro>` convention apply only to unregistered handles.
 - **Host user skill changes are visible without a restart.** The Layer B provider now watches the Windows host skill roots through the upstream provider (chokidar) and forwards `dispose`; a change invalidates the catalog and shows up at the next collection instead of only after a restart. Added the watch and rank cases to `test/wsl-host-skills.test.mjs`.
+
+#### Verification
+
+- Local gates on this checkout (2026-12-31), inside a real WSL distro with `bwrap`: `test:unit` **1036 tests — 1028 pass, 0 fail, 8 skipped** (8 environment-dependent kernel `bwrap` skips); `lint:build` (267 artifacts match), `test:syntax`, `lint:style` (17/17 + TS hygiene), `lint:links` (842/842, 0 broken), `lint:requirements` (36/42 rows cite tests), `lint:docs` (36 files / 18 pairs / 225 schema keys, 0 drift, including the R12 bilingual audit), `lint:types`.
+- Hosted CI (run 52920047319 on `b4b871da`): all 19 jobs succeeded — `unit` on node 22/24 × ubuntu/windows, `coverage`, `browser (chromium)`, `native packages` (musl x86_64 + aarch64), `native agent`, `shell agent` in 5 containers, `Electron runtime cold start` on 4 distros, `bwrap kernel security tests`, `red-before`; `real-machine probes (Windows, WSL when present)` is skipped on the hosted runner.
+- Not run on this checkout: the closed-app real-machine suite (`bash test/probe/run-all-when-closed.sh --include-fs`), and the 6-persona walkthrough and clean-profile cold-start smoke `RELEASING.md` asks for when execution-host routing changes; this version's official-package evidence comes from the tag-triggered `candidate-package-smoke` and `post-release-package-smoke`.
 
 ## [0.48.0-alpha.2] - 2026-12-30
 

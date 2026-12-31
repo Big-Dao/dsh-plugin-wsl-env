@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { auditChangelogBilingual, BILINGUAL_SINCE } from "../scripts/check-changelog-bilingual.mjs";
 
 test("check-doc-consistency passes with zero drift and audits shipped Config schemas (R11)", () => {
   const output = execFileSync(process.execPath, ["scripts/check-doc-consistency.mjs"], {
@@ -16,4 +17,67 @@ test("check-doc-consistency passes with zero drift and audits shipped Config sch
   assert.ok(match, `unexpected output:\n${output}`);
   const keyCount = Number(match[1]);
   assert.ok(keyCount >= 50, `expected >= 50 extracted Config keys for R11, got ${keyCount}`);
+});
+
+const VALID = [
+  "## [Unreleased]",
+  "",
+  "### 中文",
+  "",
+  "简介。",
+  "",
+  "> **升级说明：** 甲。",
+  "",
+  "#### 新增",
+  "",
+  "- 甲",
+  "- 乙",
+  "  续行不算 bullet",
+  "",
+  "### English",
+  "",
+  "Intro.",
+  "",
+  "> **Upgrade Notes:** a.",
+  "",
+  "#### Added",
+  "",
+  "- a",
+  "- b",
+  "  continuation",
+  "",
+  "## [0.47.0] - 2026-12-29",
+  "",
+  "### Added",
+  "",
+  "- older sections stay English only",
+].join("\n");
+
+test("R12 accepts a Chinese-then-English section and ignores older ones", () => {
+  assert.deepEqual(auditChangelogBilingual(VALID), []);
+  assert.deepEqual(auditChangelogBilingual(VALID.replace(/\n/gu, "\r\n")), [], "CRLF input is not drift");
+});
+
+test("R12 reports each way a section can disagree", () => {
+  const cases = [
+    ["missing English block", VALID.replace("### English", "### 英文"), /must carry exactly two blocks/u],
+    ["reversed order", VALID.replace("### 中文", "### English").replace("### English\n\nIntro.", "### 中文\n\nIntro."), /must carry exactly two blocks/u],
+    ["bullet mismatch", VALID.replace("- a\n", ""), /`新增` lists 2 top-level bullets but `Added` lists 1/u],
+    ["unmapped heading", VALID.replace("#### 新增", "#### 其他").replace("#### Added", "#### Fixed"), /`#### 其他` has no English counterpart/u],
+    ["no Chinese text", VALID.replace("简介。", "Intro only.").replace("> **升级说明：** 甲。", "> **Note:** zh.").replace("- 甲", "- one").replace("- 乙", "- two").replace("续行不算 bullet", "continuation").replace("> **Upgrade Notes:** a.", "> **Note:** en."), /carries no Chinese text/u],
+    ["upgrade notes only on one side", VALID.replace("> **升级说明：** 甲。\n\n", ""), /升级说明.*Upgrade Notes/u],
+  ];
+  for (const [name, text, expected] of cases) {
+    const drifts = auditChangelogBilingual(text);
+    assert.equal(drifts.length, 1, `${name}: ${drifts.join(" | ")}`);
+    assert.match(drifts[0], expected, name);
+  }
+});
+
+test("R12 threshold is semver-ordered", () => {
+  const text = "## [0.48.0-alpha.1]\n\n### Added\n\n- x\n\n## [0.48.0]\n\n### Added\n\n- y\n";
+  const drifts = auditChangelogBilingual(text);
+  assert.equal(drifts.length, 1, "alpha.1 predates the cutover; 0.48.0 does not");
+  assert.match(drifts[0], /\[0\.48\.0\]/u);
+  assert.equal(BILINGUAL_SINCE, "0.48.0-alpha.2");
 });

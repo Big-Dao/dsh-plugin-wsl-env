@@ -15,6 +15,7 @@
     "scripts/doctor/transport.mjs": "doctor CLI module imported by scripts/doctor.mjs (see scripts/doctor.mjs entry)",
     "scripts/build.mjs": "dev tool: the build itself; exercised by the lint:build chain, not the gated suite",
     "scripts/changelog-section.mjs": "dev tool: release-notes extraction, run by the release workflow",
+    "scripts/check-changelog-bilingual.mjs": "dev tool: the R12 changelog gate, run by lint:docs outside the coverage run; its pure function is fixture-tested in test/doc-consistency.test.mjs",
     "scripts/check-doc-consistency.mjs": "dev tool: the doc-consistency gate, run by pnpm test outside the coverage run",
     "scripts/check-links.mjs": "dev tool: the link gate, run by pnpm test outside the coverage run",
     "scripts/check-requirements.mjs": "dev tool: the requirements gate, run by pnpm test outside the coverage run",

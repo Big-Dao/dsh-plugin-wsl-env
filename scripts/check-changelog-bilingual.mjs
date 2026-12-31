@@ -35,36 +35,50 @@ export const H4_ZH_TO_EN = {
  * @param {string} text - the whole file.
  * @returns {{ version: string, line: number, lines: string[] }[]} the body lines after each heading.
  */
+/**
+ * @param {string} text
+ * @returns {{ version: string, line: number, lines: string[] }[]}
+ */
 export function splitChangelogSections(text) {
   const lines = text.split(/\r?\n/u);
+  /** @type {{ version: string, line: number }[]} */
   const headings = [];
   lines.forEach((line, index) => {
     const match = /^## \[([^\]]+)\]/u.exec(line);
-    if (match) headings.push({ version: match[1], line: index + 1 });
+    if (match) headings.push({ version: match[1] ?? "", line: index + 1 });
   });
   return headings.map((heading, index) => {
-    const end = headings[index + 1]?.line ?? lines.length + 1;
+    /** @type {{ version: string, line: number } | undefined} */
+    const next = headings[index + 1];
+    const end = next?.line ?? lines.length + 1;
     return { version: heading.version, line: heading.line, lines: lines.slice(heading.line, end - 1) };
   });
 }
 
+/** @typedef {{ title: string, line: number, preamble: string[], subsections: Subsection[] }} Block */
+/** @typedef {{ title: string, line: number, bullets: number }} Subsection */
 /**
  * Parse a section body into its leading text and H3 blocks; each block into its
  * leading text and H4 subsections with a top-level bullet count.
  * @param {string[]} lines - the section's body lines.
  * @param {number} offset - the 1-based line number of the section heading.
+ * @returns {{ preamble: string[], blocks: Block[] }}
  */
 function parseBlocks(lines, offset) {
+  /** @type {string[]} */
   const preamble = [];
+  /** @type {Block[]} */
   const blocks = [];
+  /** @type {Block | null} */
   let block = null;
+  /** @type {Subsection | null} */
   let subsection = null;
   lines.forEach((line, index) => {
     const at = offset + index + 1;
     const h3 = /^### (.+?)\s*$/u.exec(line);
     const h4 = /^#### (.+?)\s*$/u.exec(line);
     if (h3) {
-      block = { title: h3[1], line: at, preamble: [], subsections: [] };
+      block = { title: h3[1] ?? "", line: at, preamble: [], subsections: [] };
       blocks.push(block);
       subsection = null;
       return;
@@ -74,8 +88,9 @@ function parseBlocks(lines, offset) {
       return;
     }
     if (h4) {
-      subsection = { title: h4[1], line: at, bullets: 0 };
-      block.subsections.push(subsection);
+      const next = { title: h4[1] ?? "", line: at, bullets: 0 };
+      subsection = next;
+      block.subsections.push(next);
       return;
     }
     if (subsection && /^- /u.test(line)) subsection.bullets += 1;
@@ -92,6 +107,7 @@ function parseBlocks(lines, offset) {
  * @returns {string[]} drift messages with 1-based line numbers; empty when clean.
  */
 export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
+  /** @type {string[]} */
   const drifts = [];
   for (const section of splitChangelogSections(text)) {
     const parsed = semver.valid(section.version);
@@ -104,16 +120,17 @@ export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
       drifts.push(`${tag} text outside the two blocks (line ${section.line + 1}): move it under ${ZH_BLOCK} or ${EN_BLOCK}`);
     }
     const found = blocks.map((b) => `### ${b.title}`).join(", ") || "nothing";
-    if (blocks.length !== 2 || blocks[0].title !== "中文" || blocks[1].title !== "English") {
+    const [zh, en] = /** @type {[Block, Block]} */ (blocks);
+    if (blocks.length !== 2 || zh.title !== "中文" || en.title !== "English") {
       drifts.push(`${tag} must carry exactly two blocks, ${ZH_BLOCK} then ${EN_BLOCK}; found ${found}`);
       continue;
     }
-    const [zh, en] = blocks;
     const zhText = section.lines
       .slice(zh.line - section.line, en.line - section.line)
       .filter((line) => !/^#/u.test(line)) // headings are Chinese by construction
       .join("\n");
     if (!/[\u4e00-\u9fff]/u.test(zhText)) drifts.push(`${tag} ${ZH_BLOCK} carries no Chinese text`);
+    /** @type {(lines: string[], re: RegExp) => boolean} */
     const notes = (lines, re) => lines.some((line) => re.test(line));
     if (notes(zh.preamble, /升级说明/u) !== notes(en.preamble, /Upgrade Notes/u)) {
       drifts.push(`${tag} the 升级说明 / Upgrade Notes blockquote is on one side only`);
@@ -123,8 +140,8 @@ export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
       continue;
     }
     zh.subsections.forEach((sub, index) => {
-      const other = en.subsections[index];
-      const expected = H4_ZH_TO_EN[sub.title];
+      const other = /** @type {Subsection} */ (en.subsections[index]);
+      const expected = /** @type {string | undefined} */ (/** @type {Record<string, string>} */ (H4_ZH_TO_EN)[sub.title]);
       if (expected === undefined) {
         drifts.push(`${tag}:${sub.line} \`#### ${sub.title}\` has no English counterpart (known: ${Object.keys(H4_ZH_TO_EN).join(" / ")})`);
       } else if (other.title !== expected) {

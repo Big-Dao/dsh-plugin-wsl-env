@@ -59,6 +59,7 @@ test("R12 accepts a Chinese-then-English section and ignores older ones", () => 
 });
 
 test("R12 reports each way a section can disagree", () => {
+  /** @type {[string, string, RegExp][]} */
   const cases = [
     ["missing English block", VALID.replace("### English", "### 英文"), /must carry exactly two blocks/u],
     ["reversed order", VALID.replace("### 中文", "### English").replace("### English\n\nIntro.", "### 中文\n\nIntro."), /must carry exactly two blocks/u],
@@ -70,7 +71,9 @@ test("R12 reports each way a section can disagree", () => {
   for (const [name, text, expected] of cases) {
     const drifts = auditChangelogBilingual(text);
     assert.equal(drifts.length, 1, `${name}: ${drifts.join(" | ")}`);
-    assert.match(drifts[0], expected, name);
+    const [first] = drifts;
+    assert.ok(first !== undefined, name);
+    assert.match(first, expected, name);
   }
 });
 
@@ -78,6 +81,8 @@ test("R12 threshold is semver-ordered", () => {
   const text = "## [0.48.0-alpha.1]\n\n### Added\n\n- x\n\n## [0.48.0]\n\n### Added\n\n- y\n";
   const drifts = auditChangelogBilingual(text);
   assert.equal(drifts.length, 1, "alpha.1 predates the cutover; 0.48.0 does not");
-  assert.match(drifts[0], /\[0\.48\.0\]/u);
+  const [first] = drifts;
+  assert.ok(first !== undefined, "alpha.1 predates the cutover; 0.48.0 does not");
+  assert.match(first, /\[0\.48\.0\]/u);
   assert.equal(BILINGUAL_SINCE, "0.48.0-alpha.2");
 });

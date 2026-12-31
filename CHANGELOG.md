@@ -29,6 +29,7 @@ archive for its decade.
 
 ### Changed
 
+- **Fork pull requests now run the Windows unit legs.** `ci.yml` no longer skips its `windows-latest` legs for PRs from forks: the job holds no secrets, the hosted legs are free for this public repository, and the gap let a Windows-only regression reach `main` unseen (#195). A regression test pins the gate shut.
 - **Same-name Layer B skills now resolve to the Windows-host copy.** `wsl-host-skills` relabels host candidates one rank step below the distro's same-source roots (399 vs 400, 499 vs 500); before, the distro copy won only because upstream's provider registers first, and nothing documented it. `.dsh/skills` still outranks `.agents/skills` across both sources.
 
 ### Fixed

@@ -279,8 +279,10 @@ with every entry PASS and no SKIP or NOT RUN. Local evidence remains available t
 `test/probe/run-all-when-closed.sh --include-fs`.
 
 If a runner is added later, give it a custom `self-hosted-wsl` label rather than
-the hosted `windows-latest` label, and update every matrix / `runs-on` /
-fork-gate reference in `ci.yml` together.
+the hosted `windows-latest` label, and gate that runner by its label in `ci.yml`.
+Never re-introduce a fork gate: the hosted legs are free for this public
+repository and the job holds no secrets, so a fork gate only drops Windows
+coverage before merge (#195).
 
 The `npm-publish` environment has no required reviewers by decision, not by
 oversight: see the paragraph above. Its presence is still required for npm

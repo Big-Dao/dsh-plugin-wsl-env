@@ -106,8 +106,9 @@ test("client statusRequest and policyRequest satisfy real loopback HTTP server r
       webRes.headers.forEach((value, key) => res.setHeader(key, value));
       res.end(Buffer.from(await webRes.arrayBuffer()));
     } catch (error) {
+      console.error("test proxy failed:", error);
       res.statusCode = 500;
-      res.end(String(error instanceof Error ? error.message : error));
+      res.end("test proxy failed");
     }
   });
 

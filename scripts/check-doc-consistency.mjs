@@ -10,7 +10,7 @@
  * fact-authority table; the semantic half stays a review duty.
  *
  * Scope: the five bilingual user-doc pairs, CONTRIBUTING.md, and the shipped
- * `cordis.patch.yml` for value literals. `docs/archive/`, `docs/upstream/`
+ * `cordis.patch.yml` for value literals. CHANGELOG.md is read by R12 only. `docs/archive/`, `docs/upstream/`
  * and the dated run records are historical material by the docs map's own
  * rule and stay out of scope.
  *
@@ -52,6 +52,10 @@
  *   exported by a shipped `./lib/*.js` module must be mentioned in both
  *   `CONFIGURATION.zh.md` and `CONFIGURATION.md`, and every key of the major
  *   provider rows must have a table-key cell in both files.
+ * - R12 changelog bilingual — every `## [` section at or above
+ *   `0.48.0-alpha.2` (and Unreleased) is a `### 中文` block followed by an
+ *   `### English` block with the same H4 subsections in the same order and the
+ *   same bullet counts. The audit lives in scripts/check-changelog-bilingual.mjs.
  *
  *   node scripts/check-doc-consistency.mjs
  *
@@ -61,6 +65,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import semver from "semver";
+import { auditChangelogBilingual } from "./check-changelog-bilingual.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -573,6 +578,11 @@ let schemaKeyCount = 0;
   if (schemaKeyCount === 0) {
     report("R11", "no Schemastery Config keys were extracted from package exports");
   }
+}
+
+// R12 — release notes are Chinese first, then English.
+for (const drift of auditChangelogBilingual(read(join(ROOT, "CHANGELOG.md")))) {
+  report("R12", drift);
 }
 
 for (const line of drifts) console.log(`DRIFT  ${line}`);

@@ -33,6 +33,7 @@ const VALID = [
   "- 甲",
   "- 乙",
   "  续行不算 bullet",
+  "  - 嵌套 bullet 同样计数",
   "",
   "### English",
   "",
@@ -45,6 +46,7 @@ const VALID = [
   "- a",
   "- b",
   "  continuation",
+  "  - nested bullet counts too",
   "",
   "## [0.47.0] - 2026-12-29",
   "",
@@ -63,9 +65,10 @@ test("R12 reports each way a section can disagree", () => {
   const cases = [
     ["missing English block", VALID.replace("### English", "### 英文"), /must carry exactly two blocks/u],
     ["reversed order", VALID.replace("### 中文", "### English").replace("### English\n\nIntro.", "### 中文\n\nIntro."), /must carry exactly two blocks/u],
-    ["bullet mismatch", VALID.replace("- a\n", ""), /`新增` lists 2 top-level bullets but `Added` lists 1/u],
+    ["bullet mismatch", VALID.replace("- a\n", ""), /`新增` lists 3 bullets but `Added` lists 2/u],
+    ["nested bullet mismatch", VALID.replace("  - nested bullet counts too\n", ""), /`新增` lists 3 bullets but `Added` lists 2/u],
     ["unmapped heading", VALID.replace("#### 新增", "#### 其他").replace("#### Added", "#### Fixed"), /`#### 其他` has no English counterpart/u],
-    ["no Chinese text", VALID.replace("简介。", "Intro only.").replace("> **升级说明：** 甲。", "> **Note:** zh.").replace("- 甲", "- one").replace("- 乙", "- two").replace("续行不算 bullet", "continuation").replace("> **Upgrade Notes:** a.", "> **Note:** en."), /carries no Chinese text/u],
+    ["no Chinese text", VALID.replace("简介。", "Intro only.").replace("> **升级说明：** 甲。", "> **Note:** zh.").replace("- 甲", "- one").replace("- 乙", "- two").replace("续行不算 bullet", "continuation").replace("嵌套 bullet 同样计数", "nested bullet counts too").replace("> **Upgrade Notes:** a.", "> **Note:** en."), /carries no Chinese text/u],
     ["upgrade notes only on one side", VALID.replace("> **升级说明：** 甲。\n\n", ""), /升级说明.*Upgrade Notes/u],
   ];
   for (const [name, text, expected] of cases) {
@@ -85,4 +88,12 @@ test("R12 threshold is semver-ordered", () => {
   assert.ok(first !== undefined, "alpha.1 predates the cutover; 0.48.0 does not");
   assert.match(first, /\[0\.48\.0\]/u);
   assert.equal(BILINGUAL_SINCE, "0.48.0-alpha.2");
+});
+
+test("R12 allows an empty Unreleased section and honours the since threshold", () => {
+  const emptyUnreleased = "## [Unreleased]\n\n## [0.48.0] - 2027-01-01\n\n### 中文\n\n简介。\n\n### English\n\nIntro.\n";
+  assert.deepEqual(auditChangelogBilingual(emptyUnreleased), [], "an empty [Unreleased] is not drift");
+  const older = "## [0.47.0] - 2026-12-29\n\n### Added\n\n- English only\n";
+  assert.equal(auditChangelogBilingual(older).length, 0, "0.47.0 predates the default cutover");
+  assert.equal(auditChangelogBilingual(older, "0.47.0").length, 1, "since=0.47.0 pulls the section into scope");
 });

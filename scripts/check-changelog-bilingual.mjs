@@ -4,8 +4,10 @@
  * A section at or above BILINGUAL_SINCE (and `## [Unreleased]`) carries exactly
  * two H3 blocks, `### 中文` then `### English`, and nothing else. Each H4
  * subsection pairs through H4_ZH_TO_EN with the same order and the same number
- * of top-level bullets; the intro's 升级说明 / Upgrade Notes blockquote is on
- * both sides or neither. Older sections stay as published, in English.
+ * of bullets at every indentation level; the intro's 升级说明 / Upgrade Notes
+ * blockquote is on both sides or neither. Older sections stay as published, in
+ * English. A section with no blocks and no text (the empty `## [Unreleased]`
+ * left by a release) is allowed.
  *
  * Pure text in, messages out, so the rule is tested with fixtures and stays
  * platform-independent: lines split on CRLF or LF, versions compared with semver.
@@ -35,10 +37,6 @@ export const H4_ZH_TO_EN = {
  * @param {string} text - the whole file.
  * @returns {{ version: string, line: number, lines: string[] }[]} the body lines after each heading.
  */
-/**
- * @param {string} text
- * @returns {{ version: string, line: number, lines: string[] }[]}
- */
 export function splitChangelogSections(text) {
   const lines = text.split(/\r?\n/u);
   /** @type {{ version: string, line: number }[]} */
@@ -59,7 +57,7 @@ export function splitChangelogSections(text) {
 /** @typedef {{ title: string, line: number, bullets: number }} Subsection */
 /**
  * Parse a section body into its leading text and H3 blocks; each block into its
- * leading text and H4 subsections with a top-level bullet count.
+ * leading text and H4 subsections with a bullet count at every indentation level.
  * @param {string[]} lines - the section's body lines.
  * @param {number} offset - the 1-based line number of the section heading.
  * @returns {{ preamble: string[], blocks: Block[] }}
@@ -93,7 +91,7 @@ function parseBlocks(lines, offset) {
       block.subsections.push(next);
       return;
     }
-    if (subsection && /^- /u.test(line)) subsection.bullets += 1;
+    if (subsection && /^\s*- /u.test(line)) subsection.bullets += 1;
     else if (!subsection && line.trim()) block.preamble.push(line);
   });
   return { preamble, blocks };
@@ -116,15 +114,16 @@ export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
     if (!inScope) continue;
     const tag = `CHANGELOG.md:${section.line}: [${section.version}]`;
     const { preamble, blocks } = parseBlocks(section.lines, section.line);
+    if (blocks.length === 0 && preamble.length === 0) continue; // an empty section is allowed
     if (preamble.length > 0) {
       drifts.push(`${tag} text outside the two blocks (line ${section.line + 1}): move it under ${ZH_BLOCK} or ${EN_BLOCK}`);
     }
     const found = blocks.map((b) => `### ${b.title}`).join(", ") || "nothing";
-    const [zh, en] = /** @type {[Block, Block]} */ (blocks);
-    if (blocks.length !== 2 || zh.title !== "中文" || en.title !== "English") {
+    if (blocks.length !== 2 || blocks[0]?.title !== "中文" || blocks[1]?.title !== "English") {
       drifts.push(`${tag} must carry exactly two blocks, ${ZH_BLOCK} then ${EN_BLOCK}; found ${found}`);
       continue;
     }
+    const [zh, en] = /** @type {[Block, Block]} */ (blocks);
     const zhText = section.lines
       .slice(zh.line - section.line, en.line - section.line)
       .filter((line) => !/^#/u.test(line)) // headings are Chinese by construction
@@ -148,7 +147,7 @@ export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
         drifts.push(`${tag}:${sub.line} \`#### ${sub.title}\` pairs with \`#### ${expected}\` but the English block has \`#### ${other.title}\` there`);
       }
       if (sub.bullets !== other.bullets) {
-        drifts.push(`${tag}:${sub.line} \`${sub.title}\` lists ${sub.bullets} top-level bullets but \`${other.title}\` lists ${other.bullets}`);
+        drifts.push(`${tag}:${sub.line} \`${sub.title}\` lists ${sub.bullets} bullets but \`${other.title}\` lists ${other.bullets}`);
       }
     });
   }

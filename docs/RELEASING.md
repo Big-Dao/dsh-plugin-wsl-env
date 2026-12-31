@@ -19,8 +19,8 @@ move in a minor release.
 
 1. Move the entries under `## [Unreleased]` in [`CHANGELOG.md`](../CHANGELOG.md)
    into a new dated section, `## [x.y.z] - YYYY-MM-DD`.
-2. Leave the `## [Unreleased]` heading in place, empty.
-3. Add a one-line introduction to the new section when the release has one theme.
+2. Leave the `## [Unreleased]` heading in place, empty. An empty section is allowed until the first entry lands.
+3. Add a one-line introduction inside both the `### 中文` and `### English` blocks when the release has one theme.
 4. Every section from `0.48.0-alpha.2` on is written Chinese first, then English:
    a `### 中文` block (「新增 / 变更 / 修复 / 验证」 as `####` headings) followed
    by an `### English` block (`#### Added / Changed / Fixed / Verification`). Write

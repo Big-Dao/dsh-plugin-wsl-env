@@ -522,7 +522,6 @@ Windows + WSL machine; unit tests, docs and packaging changes do not.
   onto the parent, carrying the fix along); such a commit takes no `fix:`
   prefix and its body names the CI leg that arbitrates it.
 - Explain why in the body. What changed is already visible in the diff.
-- Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change. A
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change, first
   under the matching `#### 新增 / 变更 / 修复` subsection of the `### 中文` block,
   then mirrored under `#### Added / Changed / Fixed` of the `### English` block;

@@ -57,7 +57,7 @@ import z from "@deepseek-ai/schemastery";
 import { DirectoryPicker, DirectoryPickerError } from "@deepseek-ai/dsh-host-directory-picker";
 import type { Context } from "@deepseek-ai/cordis";
 import type { DirectoryEntry, DirectoryListing, DirectoryPickerBrowseCapability } from "@deepseek-ai/dsh-host-directory-picker";
-import { UNC_PROVIDER_ROOT, distroRoot, isProviderRoot, isWslUnc, uncToPosix } from "./paths.js";
+import { UNC_PROVIDER_ROOT, distroRoot, isProviderRoot, isWslUnc, stripTrailingSeparators, stripTrailingSlashes, uncToPosix } from "./paths.js";
 import { breadcrumbs, boundedInsert, dirListingArgv, distroMkdirArgv, fullyQualified, parseDirListing } from "./listing.js";
 import { installMessagesLocale, t } from "./messages.js";
 import { linuxHome, listDistros, partitionWslDistros, runCapture, runCaptureRaw } from "./wsl.js";
@@ -519,7 +519,7 @@ export class WslDirectoryPicker extends DirectoryPicker {
   async list(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
     // Sentinel comparison trims trailing separators; the real-path branch keeps
     // the spelling it was given — `C:\` must stay a volume root, not `C:`.
-    const sentinel = path === undefined ? "" : path.replace(/[\\/]+$/, "");
+    const sentinel = path === undefined ? "" : stripTrailingSeparators(path);
     if (path === undefined || sentinel === "" || sentinel === PICKER_ROOT) return this.categoryLevel(signal);
     if (sentinel === HOST_ROOT) return this.driveLevel(signal);
     if (isProviderRoot(sentinel)) return this.distroLevel(signal);
@@ -792,7 +792,7 @@ export class WslDirectoryPicker extends DirectoryPicker {
       });
       if (result.exitCode === 0) return target;
       const detail = result.stderr.toString("utf8");
-      const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${linuxParent.replace(/\/+$/u, "")}/${name}`;
+      const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${stripTrailingSlashes(linuxParent)}/${name}`;
       if (/File exists/i.test(detail) || await this.distroTargetExists(parsed.distro, linuxParent, linuxTarget)) {
         throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
       }
@@ -811,7 +811,7 @@ export class WslDirectoryPicker extends DirectoryPicker {
           return target;
         } catch (fallbackError) {
           const message = messageOf(fallbackError);
-          const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${linuxParent.replace(/\/+$/u, "")}/${name}`;
+          const linuxTarget = distroMkdirArgv(linuxParent, name).at(-1) ?? `${stripTrailingSlashes(linuxParent)}/${name}`;
           if (/File exists/i.test(message) || await this.distroTargetExists(parsed.distro, linuxParent, linuxTarget)) {
             throw new DirectoryPickerError("directory-exists", target, `${target} already exists`);
           }

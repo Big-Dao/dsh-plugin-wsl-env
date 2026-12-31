@@ -135,13 +135,44 @@ export function isRelativeWorldPath(value: string): boolean {
 }
 
 /**
+ * Drop every trailing `/` and `\\` in one pass, without a regex.
+ *
+ * A `/[\\/]+$/` does the same job, but the engine retries the anchor at every
+ * separator it consumed, so a long run of separators costs quadratic time
+ * (CodeQL `js/polynomial-redos`). This walk is linear whatever the input.
+ *
+ * @param value - the string to trim.
+ * @returns the string without its trailing separators; a string of only
+ *   separators becomes empty.
+ */
+export function stripTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === "/" || value[end - 1] === "\\")) end -= 1;
+  return value.slice(0, end);
+}
+
+/**
+ * Drop every trailing `/` in one pass, without a regex; see
+ * {@link stripTrailingSeparators} for why.
+ *
+ * @param value - the string to trim.
+ * @returns the string without its trailing slashes; a string of only slashes
+ *   becomes empty.
+ */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end -= 1;
+  return value.slice(0, end);
+}
+
+/**
  * Drop trailing separators, keeping a bare root (`C:\`, `\\wsl.localhost\x\`) meaningful.
  *
  * @param value - the path to trim.
  * @returns the path without its trailing separators.
  */
 function trimTrailingSeparators(value: string): string {
-  return value.replace(/[\\/]+$/, "") || value;
+  return stripTrailingSeparators(value) || value;
 }
 
 /**
@@ -254,7 +285,12 @@ export function isWorldPathUnder(target: string, root: string, options: WorldPat
  */
 export function posixToUnc(distro: string, linuxPath: string): string {
   const rest = String(linuxPath).replace(/^\/+/, "").replace(/\//g, "\\");
-  return `\\\\wsl.localhost\\${distro}\\${rest}`.replace(/\\+$/, "\\");
+  const unc = `\\\\wsl.localhost\\${distro}\\${rest}`;
+  // Collapse a trailing run of backslashes to one, without a backtracking
+  // regex; a path that does not end in one is left alone.
+  let end = unc.length;
+  while (end > 0 && unc[end - 1] === "\\") end -= 1;
+  return end === unc.length ? unc : `${unc.slice(0, end)}\\`;
 }
 
 /**
@@ -337,7 +373,7 @@ export function linuxMountToWindows(linuxPath: string): string | undefined {
   if (match === null) return undefined;
   const drive = match[1];
   if (drive === undefined) return undefined;
-  const rest = (match[2] ?? "").replace(/\/+$/, "");
+  const rest = stripTrailingSlashes(match[2] ?? "");
   const base = `${drive.toUpperCase()}:\\`;
   return rest.length === 0 ? base : `${base}${rest.replace(/\//g, "\\")}`;
 }
@@ -368,7 +404,7 @@ export function toLinuxPath(value: string, options?: { cwd?: string }): string {
   if (mounted !== undefined) return posix.normalize(mounted);
   const base = options?.cwd ?? "/";
   const baseLinux = toLinuxPath(base);
-  return posix.normalize(`${baseLinux.replace(/\/+$/, "")}/${text.replace(/^\.\//, "")}`);
+  return posix.normalize(`${stripTrailingSlashes(baseLinux)}/${text.replace(/^\.\//, "")}`);
 }
 
 /**
@@ -426,7 +462,7 @@ export function toWorldPath(value: string, options?: WorldPathOptions): string {
   if (text.startsWith("\\") || text.startsWith("//")) return toWindowsSlashes(text);
   const base = options?.cwd ?? process.cwd();
   const baseWorld = toWorldPath(base, { distro: options?.distro });
-  return `${baseWorld.replace(/[\\/]+$/, "")}\\${toWindowsSlashes(text).replace(/^\.\\/, "")}`;
+  return `${stripTrailingSeparators(baseWorld)}\\${toWindowsSlashes(text).replace(/^\.\\/, "")}`;
 }
 
 /**
@@ -490,7 +526,7 @@ export function distroRoot(distro: string): string {
  * @returns true for `\\wsl.localhost` and `\\wsl$` in any casing.
  */
 export function isProviderRoot(value: string): boolean {
-  const trimmed = String(value).replace(/[\\/]+$/, "").toLowerCase();
+  const trimmed = stripTrailingSeparators(String(value)).toLowerCase();
   return trimmed === UNC_PROVIDER_ROOT.toLowerCase() || trimmed === "\\\\wsl$";
 }
 
@@ -515,7 +551,7 @@ export function isHostAsarPath(value: string, cwd?: string): boolean {
   let combined = raw;
   if (isRelativeWorldPath(raw)) {
     if (cwd === undefined || !DRIVE_RE.test(cwd)) return false;
-    combined = `${cwd.replace(/[\\/]+$/, "")}\\${raw}`;
+    combined = `${stripTrailingSeparators(cwd)}\\${raw}`;
   }
   const match = DRIVE_RE.exec(combined);
   if (match === null) return false;

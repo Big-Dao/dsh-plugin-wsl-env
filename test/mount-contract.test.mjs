@@ -257,8 +257,9 @@ async function listenOver(connection) {
       webRes.headers.forEach((value, key) => res.setHeader(key, value));
       res.end(Buffer.from(await webRes.arrayBuffer()));
     } catch (error) {
+      console.error("test proxy failed:", error);
       res.statusCode = 500;
-      res.end(String(error instanceof Error ? error.message : error));
+      res.end("test proxy failed");
     }
   });
   await new Promise((resolve) => { server.listen(0, "127.0.0.1", () => { resolve(undefined); }); });

@@ -413,10 +413,51 @@ export function workdirFailure(stdout?: string, stderr?: string, expected?: stri
   // go first.
   const out = expected === undefined ? String(stdout ?? "") : "";
   const text = `${out}\n${stderr ?? ""}`.replace(/\0/g, "");
-  const missing = /<3>WSL[^\n]*CreateProcessCommon[^\n]*chdir\(([^)]*)\) failed/.exec(text)?.[1];
+  const missing = relayChdirFailure(text);
   if (missing === undefined) return undefined;
   if (expected !== undefined && !sameLinuxDirectory(missing, expected)) return undefined;
   return missing;
+}
+
+/** The relay's marker at the start of every line it writes. */
+const RELAY_PREFIX = "<3>WSL";
+/** The source file the relay names before a `chdir` verdict. */
+const RELAY_COMMON = "CreateProcessCommon";
+/** The relay's `chdir` call, opening the directory it could not enter. */
+const RELAY_CHDIR = "chdir(";
+
+/**
+ * The directory in the relay's `chdir(...) failed` line, found by walking the
+ * text once.
+ *
+ * The regex this replaces, `/<3>WSL[^\n]*CreateProcessCommon[^\n]*chdir\(([^)]*)\) failed/`,
+ * backtracked quadratically: a command whose stderr repeats `CreateProcessCommon`
+ * made the engine retry the middle of the line at every position, and the
+ * callers hand over the whole collected stderr of a command they ran, so a
+ * hostile build script could stall the host with one long line. `indexOf`
+ * finds the same tokens in linear time.
+ *
+ * The greedy `[^\n]*` picked the line's LAST `CreateProcessCommon` and then
+ * the LAST `chdir(` after it; the walk keeps that order. What it does not do
+ * is retry earlier tokens on the same line when the tail does not match: the
+ * relay writes one verdict per line.
+ *
+ * @param text - NUL-stripped stderr, possibly with stdout.
+ * @returns the directory the relay could not enter, or undefined.
+ */
+function relayChdirFailure(text: string): string | undefined {
+  for (let start = text.indexOf(RELAY_PREFIX); start >= 0; start = text.indexOf(RELAY_PREFIX, start + 1)) {
+    const newline = text.indexOf("\n", start);
+    const lineEnd = newline < 0 ? text.length : newline;
+    const common = text.lastIndexOf(RELAY_COMMON, lineEnd - 1);
+    if (common < start + RELAY_PREFIX.length) continue;
+    const paren = text.lastIndexOf(RELAY_CHDIR, lineEnd - 1);
+    if (paren < common + RELAY_COMMON.length) continue;
+    const close = text.indexOf(")", paren + RELAY_CHDIR.length);
+    if (close < 0 || !text.startsWith(") failed", close)) continue;
+    return text.slice(paren + RELAY_CHDIR.length, close);
+  }
+  return undefined;
 }
 
 /**
@@ -455,7 +496,53 @@ function sameLinuxDirectory(left: string, right: string): boolean {
  */
 export function execProgramFailure(stdout?: string, stderr?: string): string | undefined {
   const text = `${stdout ?? ""}\n${stderr ?? ""}`.replace(/\0/g, "");
-  return /execvpe\([^)\n]*\) failed:[^\n]*No such file or directory/iu.exec(text)?.[0];
+  return relayExecvpeFailure(text);
+}
+
+/** The relay's `execvpe` call, opening the program it could not start. */
+const RELAY_EXECVPE = "execvpe(";
+/** What the relay prints after the errno when the program is missing, already
+ * folded for the lowercase scan; the slice comes from the original text. */
+const RELAY_ENOENT = "No such file or directory";
+
+/**
+ * Lowercase ASCII letters only, so every index into the result names the same
+ * character in the original.
+ *
+ * @param value - the text to fold.
+ * @returns the text with `A-Z` lowered and every other character unchanged.
+ */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+/**
+ * The relay's `execvpe(...) failed: No such file or directory` line, found by
+ * walking the text once; see {@link relayChdirFailure} for why the regex is
+ * gone. Matching is case-insensitive over ASCII, as the `/iu` regex was over
+ * the whole relay line.
+ *
+ * @param text - NUL-stripped stderr, possibly with stdout.
+ * @returns the line from `execvpe(` through the errno text, or undefined.
+ */
+function relayExecvpeFailure(text: string): string | undefined {
+  const lower = asciiLower(text);
+  const enoent = asciiLower(RELAY_ENOENT);
+  for (let start = lower.indexOf(RELAY_EXECVPE); start >= 0; start = lower.indexOf(RELAY_EXECVPE, start + 1)) {
+    // `[^)\n]*` stopped at the first `)` on the line, and only that one
+    // could follow the call; ` failed:` had to come right after it.
+    const close = lower.indexOf(")", start + RELAY_EXECVPE.length);
+    const newline = lower.indexOf("\n", start);
+    if (close < 0 || (newline >= 0 && close > newline)) continue;
+    const tail = close + ") failed:".length;
+    if (!lower.startsWith(") failed:", close)) continue;
+    // `[^\n]*` ran to the end of the line, so the LAST errno on it ended the match.
+    const lineEnd = lower.indexOf("\n", tail);
+    const last = lower.lastIndexOf(enoent, lineEnd < 0 ? lower.length - 1 : lineEnd - 1);
+    if (last < tail) continue;
+    return text.slice(start, last + enoent.length);
+  }
+  return undefined;
 }
 
 /**

@@ -128,4 +128,29 @@ check("a program's own message is not mistaken for the relay's", () => {
   assert.equal(execProgramFailure(undefined, undefined), undefined);
 });
 
+check("a relay line that names its source file is recognised through both tokens", () => {
+  // Newer builds print the source file before the call: two
+  // `CreateProcessCommon` tokens on one line, and the verdict follows the second.
+  const stderr = "<3>WSL (1234.5678) ERROR: CreateProcessCommon.cpp:1164 - CreateProcessCommon: chdir('/mnt/c/nope') failed - No such file or directory";
+  assert.equal(workdirFailure("", stderr), "'/mnt/c/nope'", "the chdir after the last CreateProcessCommon is the verdict");
+  assert.equal(execProgramFailure("", "<3>WSL (1234.5678) ERROR: CreateProcessCommon.cpp:1164 - CreateProcessCommon: execvpe(rg) failed: No such file or directory"), "execvpe(rg) failed: No such file or directory");
+});
+
+check("a hostile stderr full of relay tokens is scanned in linear time", () => {
+  // The callers hand over the WHOLE collected stderr of a command run in the
+  // distro, and a build script may print anything there. The regexes these
+  // scans replaced backtracked quadratically — 400 KB of `CreateProcessCommon`
+  // took seconds, 200 KB of `execvpe(` took as long — on the host's event
+  // loop. The walk must stay far inside the budget whatever the text holds.
+  const hostile = `<3>WSL ${"CreateProcessCommon ".repeat(20_000)}`;
+  const startedWorkdir = performance.now();
+  assert.equal(workdirFailure("", hostile), undefined, "no chdir( means no verdict");
+  const workdirMs = performance.now() - startedWorkdir;
+  const startedExec = performance.now();
+  assert.equal(execProgramFailure("", "execvpe(".repeat(25_000)), undefined, "no ') failed:' means no verdict");
+  const execMs = performance.now() - startedExec;
+  assert.ok(workdirMs < 1000, `the workdir scan took ${workdirMs.toFixed(0)} ms`);
+  assert.ok(execMs < 1000, `the execvpe scan took ${execMs.toFixed(0)} ms`);
+});
+
 console.log(`\n${passed} checks passed`);

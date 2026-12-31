@@ -81,7 +81,7 @@ test("R12 reports each way a section can disagree", () => {
     ["reversed order", VALID.replace("### 中文", "### English").replace("### English\n\nIntro.", "### 中文\n\nIntro."), /must carry exactly two blocks/u],
     ["bullet mismatch", VALID.replace("- a\n", ""), /`新增` lists 2 top-level bullets but `Added` lists 1/u],
     ["unmapped heading", VALID.replace("#### 新增", "#### 其他").replace("#### Added", "#### Fixed"), /`#### 其他` has no English counterpart/u],
-    ["no Chinese text", VALID.replace("简介。", "Intro only.").replace("> **升级说明：** 甲。", "> **注意：** a."), /carries no Chinese text/u],
+    ["no Chinese text", VALID.replace("简介。", "Intro only.").replace("> **升级说明：** 甲。", "> **Note:** zh.").replace("- 甲", "- one").replace("- 乙", "- two").replace("续行不算 bullet", "continuation").replace("> **Upgrade Notes:** a.", "> **Note:** en."), /carries no Chinese text/u],
     ["upgrade notes only on one side", VALID.replace("> **升级说明：** 甲。\n\n", ""), /升级说明.*Upgrade Notes/u],
   ];
   for (const [name, text, expected] of cases) {
@@ -100,7 +100,7 @@ test("R12 threshold is semver-ordered", () => {
 });
 ```
 
-注意「no Chinese text」用例：把中文块里仅有的两处中文都换成英文，否则 CJK 检查会被另一处中文放过。
+注意「no Chinese text」用例：中文块里除标题行外的所有中文都换成英文，并把英文侧的 Upgrade Notes 同步改成 Note 以保持配对，这样只剩一条 drift。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -221,7 +221,10 @@ export function auditChangelogBilingual(text, since = BILINGUAL_SINCE) {
       continue;
     }
     const [zh, en] = blocks;
-    const zhText = section.lines.slice(zh.line - section.line, en.line - section.line).join("\n");
+    const zhText = section.lines
+      .slice(zh.line - section.line, en.line - section.line)
+      .filter((line) => !/^#/u.test(line)) // headings are Chinese by construction
+      .join("\n");
     if (!/[\u4e00-\u9fff]/u.test(zhText)) drifts.push(`${tag} ${ZH_BLOCK} carries no Chinese text`);
     const notes = (lines, re) => lines.some((line) => re.test(line));
     if (notes(zh.preamble, /升级说明/u) !== notes(en.preamble, /Upgrade Notes/u)) {

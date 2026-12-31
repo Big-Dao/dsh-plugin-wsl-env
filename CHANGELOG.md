@@ -1,3 +1,13 @@
+# 更新日志 / Changelog
+
+本项目的所有重要变更均记录于此。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/spec/v2.0.0.html)。
+
+每条记录背后的推理与测量数据都在已归档的工程记录 `docs/archive/engineering-record.zh.md` 中（归档于 git 历史的 `v0.44.0` 及更早版本；中文——它是历史，永远不是第二份 README）。下文中的 `§` 引用指向该记录的编号，除非它指明了另一份文档：0.1.0 条目中的 `design-history §` 引用指向 `docs/archive/design-history.zh.md`（归档于 git 历史），它把已被取代的设计保留在其仍属于记录时的章节编号下。
+
+比最近三个次要版本线更早的版本原样归档在 `docs/changelog/` 下：[0.1–0.9](docs/changelog/CHANGELOG-0.1-0.9.md)、[0.10–0.19](docs/changelog/CHANGELOG-0.10-0.19.md)、[0.20–0.29](docs/changelog/CHANGELOG-0.20-0.29.md)、[0.30–0.39](docs/changelog/CHANGELOG-0.30-0.39.md) 和 [0.40–0.49](docs/changelog/CHANGELOG-0.40-0.49.md)。当一次发布切出第四条次要版本线时，最旧的一条会移入其所在十年的归档文件（[RELEASING.md](docs/RELEASING.md) 的第 2 步）。要跨多个次要版本线升级？每个更早版本的升级说明都保留在其所在十年的归档中。自 `0.48.0-alpha.2` 起（含 `[Unreleased]`），每个版本段先中文后英文：`### 中文` 块在前，`### English` 块在后；更早段落与 `docs/changelog/` 归档保留发布时的英文原文。
+
+---
+
 # Changelog
 
 All notable changes to this project are documented here. The format follows
@@ -19,20 +29,40 @@ under `docs/changelog/`: [0.1–0.9](docs/changelog/CHANGELOG-0.1-0.9.md), [0.10
 When a release cuts a fourth minor line, the oldest one moves into the archive
 file for its decade (step 2 of [RELEASING.md](docs/RELEASING.md)). Upgrading
 across several minor lines? Each older release's Upgrade Notes stay in the
-archive for its decade.
+archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every section is written Chinese first, then English: a `### 中文` block, then an `### English` block; earlier sections and the docs/changelog/ archives stay as published, in English.
 
 ## [Unreleased]
 
-### Added
+### 中文
+
+#### 新增
+
+- **无 `/mnt/<盘符>` 映射的宿主 skill 根会在会话里点名。** 过去当 `DSH_HOME` 或 `DSH_AGENTS_HOME` 指向 Windows 盘符之外时，`wsl-host-skills` 会静默跳过该根目录；现在发行版原生会话会收到一条 `wsl-preflight` 通知（`no-wsl-mount-mapping`，附修复方法），并由 provider 记录一次跳过日志。新增 `test/wsl-host-skills.test.mjs` 和 `test/preflight.test.mjs`。
+
+#### 变更
+
+- **fork PR 现在也跑 Windows unit leg。** 对于来自 fork 的 PR，`ci.yml` 不再跳过其 `windows-latest` leg：该 job 不持有任何 secret，托管 runner 对这个公开仓库免费，而这一空隙曾让一个仅 Windows 可见的回归无人察觉地进入 `main`（#195）。新增回归测试把这道门钉死。
+- **同名 Layer B skill 现在解析到 Windows 宿主副本。** `wsl-host-skills` 把宿主候选重新标注在比发行版同源根低一级的排名上（399 vs 400，499 vs 500）；此前发行版副本获胜仅仅是因为上游 provider 先注册，而且没有任何文档说明这一点。在两个来源中，`.dsh/skills` 仍然排在 `.agents/skills` 之前。
+
+#### 修复
+
+- **Layer B 会话现在能发现 Windows 宿主的用户 skill（`~/.dsh/skills`、`~/.agents/skills`）。** 此前，仅 WSL 机器上的 skill 查找会从发行版 home 读取用户根目录，而桌面安装不会填充该目录，于是每个用户 skill 都从目录中静默消失。新的全局行 `wsl-host-skills`（`src/wsl-host-skills.ts`）仅为仅 WSL 机器的查找注册一个额外的 `ctx.skills` provider：它把发现和解析委托给真正的上游 `FileSystemSkillProvider`，作用于 Windows 宿主用户目录，然后用 WSL 执行宿主句柄和 `/mnt/<盘符>/…` 路径重新标注每个候选。标准、可切换和非 WSL 的查找不受影响。新增 `test/wsl-host-skills.test.mjs`。
+- **自定义的 `environment-wsl` `handle:` 现在到处都有效。** 该行现在把每个 WSL 句柄及其发行版记录在一个注册表里，插件的各行通过共享查询（`src/wsl-hosts.ts`）读取它，于是 LSP、run_code、ptc 运行时、工作区迁移、远程工作区入口路由、run_code 提示说明、状态面板和 Layer B 用户 skill 都能识别不带 `wsl-` 前缀的自定义句柄；`wsl-<distro>` 约定和受限标记仍作为注册表未挂载时的回退。新增 `test/remote-workspace-entry-route.test.mjs`、`test/preflight.test.mjs`、`test/cwd-prompt.test.mjs` 和 `test/status.test.mjs`。
+- **自定义 `displayName` 不再被当作发行版名。** `resolveExecHostDistro` 先读取注册表；显示名启发式和 `wsl-<distro>` 约定只适用于未注册的句柄。
+- **宿主用户 skill 的变更无需重启即可看到。** Layer B provider 现在通过上游 provider（chokidar）监视 Windows 宿主 skill 根并转发 `dispose`；变更会使目录失效并在下一次收集时显示出来，而不是只在重启之后。新增的监视与排名用例加入 `test/wsl-host-skills.test.mjs`。
+
+### English
+
+#### Added
 
 - **Unmapped host skill roots are named in the session.** When `DSH_HOME` or `DSH_AGENTS_HOME` points off the Windows drives, `wsl-host-skills` used to skip the root silently; a distro-native session now gets a `wsl-preflight` notice (`no-wsl-mount-mapping`, remedy included) and the provider logs the skip once. Added `test/wsl-host-skills.test.mjs` and `test/preflight.test.mjs`.
 
-### Changed
+#### Changed
 
 - **Fork pull requests now run the Windows unit legs.** `ci.yml` no longer skips its `windows-latest` legs for PRs from forks: the job holds no secrets, the hosted legs are free for this public repository, and the gap let a Windows-only regression reach `main` unseen (#195). A regression test pins the gate shut.
 - **Same-name Layer B skills now resolve to the Windows-host copy.** `wsl-host-skills` relabels host candidates one rank step below the distro's same-source roots (399 vs 400, 499 vs 500); before, the distro copy won only because upstream's provider registers first, and nothing documented it. `.dsh/skills` still outranks `.agents/skills` across both sources.
 
-### Fixed
+#### Fixed
 
 - **Layer B sessions now discover Windows-host user skills (`~/.dsh/skills`, `~/.agents/skills`).** A WSL-only-machine skill lookup previously read user roots from the distro home, which a desktop install does not populate, so every user skill silently vanished from the catalog. New global row `wsl-host-skills` (`src/wsl-host-skills.ts`) registers an additional `ctx.skills` provider only for WSL-only-machine lookups: it delegates discovery and parsing to the real upstream `FileSystemSkillProvider` over the Windows host user directories, then relabels each candidate with the WSL execution-host handle and `/mnt/<drive>/…` path. Standard, switchable and non-WSL lookups are untouched. Added `test/wsl-host-skills.test.mjs`.
 - **A custom `environment-wsl` `handle:` works everywhere.** The row now records every WSL handle with its distro in a registry the plugin's rows read through shared queries (`src/wsl-hosts.ts`), so LSP, run_code, the ptc runtime, workspace migration, the remote-workspace entry route, the run_code prompt note, the status panel and Layer B user skills recognise a custom handle without the `wsl-` prefix; the `wsl-<distro>` convention and the confined mark stay as the fallbacks when the registry is not mounted. Added `test/remote-workspace-entry-route.test.mjs`, `test/preflight.test.mjs`, `test/cwd-prompt.test.mjs` and `test/status.test.mjs`.
@@ -41,32 +71,62 @@ archive for its decade.
 
 ## [0.48.0-alpha.2] - 2026-12-30
 
+### 中文
+
+DSH `0.4.1-alpha.1` 线上的预发布迭代。它继续发布到 npm **`next`**，不把 `latest` 从 `0.47.0` 上移开；DSH `0.4.0-rc.1–rc.2` 用户仍停留在 `0.47.0`（`@latest` / `@dsh-0.4.0`）。只有当 DSH `0.4.1` 进入 rc/稳定版时，`0.48.0` 才会成为 `latest` 线。
+
+> **升级说明：** 从 `0.48.0-alpha.1` 升级是原地升级；降级到 `0.47.0` 仍需先卸载或重新安装一个显式版本。由于 `0.47.0` 未声明 `engines.dsh` 上界，在 DSH `0.4.1-alpha.1` 上 Discover 可能仍把它列为稳定的默认版本——在 DSH `0.4.1-alpha.1` 上请安装 `dsh-plugin-wsl-env@next`（或确切的预发布版本）。
+
+#### 新增
+
+- **WSL 内原生 `run_code`（`ptc-runtime-wsl`）**：一个新的应用级行包装根 `ctx.ptcRuntime`，使得 cwd 或沙箱策略解析到 WSL 工作区的 `run_code` 调用——Layer B 占位符、选定的 WSL 执行宿主（跟随 worktree `host.cwd` 移动）或 Layer A UNC 路径——在按发行版划分的上游 `NodePtcRuntime` 中运行，而不是在 Windows 宿主上。worker 是被钉定的 peer 自带的自包含 `@deepseek-ai/dsh-ptc-runtime-node/process` 包，由发行版的 Node 启动，并受 Session 策略所要求的同一 `bwrap` 配置约束（`workspace-write`、`read-only`）；Layer B 的 `danger-full-access` 调用仍在守护进程式的外层配置内运行，而 `environment-wsl-config` 保持其沙箱开启。由于 `wsl.exe` 只转发 stdin/stdout/stderr，worker 继承的 fd 7 控制通道由一个 stdio 多路复用器承载：一个发行版内的启动器（`src/ptc-wsl-launcher.ts`）及其宿主句柄（`src/ptc-wsl-bridge.ts`），worker 包和启动器按内容寻址暂存在 `~/.cache/dsh-wsl/ptc` 下（`src/ptc-wsl-stage.ts`），并在可写授权覆盖该缓存时以只读方式重新绑定。Windows 工作区原样直通。`run-code-guard` 现在仅当此行处于活跃状态时，才在已确认的 WSL 宿主上放行 `run_code`，`wsl_doctor` 出于同样的原因不再发出 `exec-host.ptc-runtime` 警告，执行宿主提示说明把 `run_code` 描述为可用；当此行被禁用或其 worker 包无法解析时，`run_code` 仍与之前完全一样被拒绝。配置：`enabled`、`wslPath`、`nodePath`、`bootstrapNode`、`nodeSource`、`ptcBootstrapPath`、`remoteWorkspaceStore`（见 `docs/CONFIGURATION.md`）。
+
+- **原生 Office 预览路径映射**：`client/remote-workspace-display.js` 现在可选地包装 `remote:officePreview.open`（包括惰性挂载），使占位符显示路径映射回宿主坐标，同时保留 `hostId`、视图标识字段和流式进度帧；可选的远程服务包装器与 `remote:officeKit.render` 共享，并由 `auditOfficePreviewOpenContract`、单元测试和浏览器测试覆盖。
+
+#### 变更
+
+- **DSH `0.4.1-alpha.1` 会话与权限模式**：两个随附的 WSL 预置现在都带有 `availability: hidden` 和中性的文案（`WSL 环境` / `WSL 环境（旧版）`，英文 `WSL environment` / `WSL environment (legacy)`），因为 WSL 工作区会自动选择它们；升级迁移会标记旧的随附名称和缺失的 availability，同时保留运维人员设置的 `availability`，而 `tool-plugin-market` 遵循 `ptc` 所用的 `profileContext` 门控。非工作区的 `chat` 和 `minimal` 模式永远不会被 `auto-preset` 采用，也不会在服务端或客户端守卫中作为宿主回退返回。会话模式修复会把无法应用于已锁定活跃会话的修复标记为 `reloadRequired`（UI 显示重载横幅并停止重试），并把未记录的导入会话留为未知。一个带键的 WSL 沙箱边界通知仅针对 `danger-full-access` 挂载在 `permission.confirmation.content` 上，不触碰上游 `auto-review` 的 `auto` 槽位。新增了契约审计 `auditSessionModesContract` 和 `auditPermissionConfirmationSlotContract`，以及被钉定的 `test/fixtures/ptc.patch.dsh-0.4.1-alpha.1.yml` 快照。
+- **Layer B 预置跟随 `ptc` 预置**：`preset-wsl-exec-host` 现在派生自 DSH `0.4.1-alpha.1` 的 `ptc` 预置（Agent Mode）——挂载 `tool-registry-ptc`，使 `run_code` 成为程序入口——并绑定启用 `tool-bash`、禁用 `tool-pwsh` 和 `tool-cua`（`exposedTool: cua`），插件的 doctor 和 LSP 行到位；其显示文案现在说明 `run_code` 在 WSL 内运行。`scripts/check-upstream-contract.mjs` 新增了 `auditPtcRuntimeContract`，它读取真实上游树以检查复用所依赖的接缝（`./process` 导出、`NodePtcRuntime` 的 inject 和方法面、`LaunchConfig` 的 `node-script` + `bootstrapPath`、位于 `DSH_SUBPROCESS_CONTROL=pipe` 之后的 fd 7、`host: 'bound'`、与 `ptc.patch.yml` 的 Layer B 对等性，以及作为挂载原语的 `Context.plugin()`——源码构建的 vendor Cordis 没有 `use()` 别名）。
+
+#### 修复
+
+- **WSL shell 调用方取消**：预先中止或准备中途的调用方信号现在会让 `WslShellExecutor.execute()` 以调用方的原因拒绝，而不是启动执行代理或回退到一次性启动；结果敲定之后的中止不改变结果。
+
+#### 验证
+
+- 本检出于 2026-12-30 的本地门禁，在带 `bwrap` `0.11.1` 的真实 WSL 发行版内运行：
+  - `test:coverage`：**1001 个测试——993 通过，0 失败，8 跳过**（8 个依赖环境的内核 `bwrap` 跳过：工作区无法放到临时区之外，且 `/dev/kvm` 不存在）；全局行/分支/函数 **93.16% / 86.83% / 88.37%**（134 个发布模块中有 131 个被测量 + 4 个在允许清单上，每个模块都越过 85/70/60 下限）
+  - `test:browser`（无头 Chromium）：**62/62 通过，0 失败，0 跳过**（`client-coverage`：20 个文件，行 **94.4%**，函数 **89.6%**）
+  - 真机 `run_code` 端到端：真实的上游 `NodePtcRuntime`（`vendor/cordis` 构建）由 `ptc-runtime-wsl` 包装，worker 通过启动器在内核 `bwrap` 配置内启动——`workspace-write` 在工作区内写入并在 `/opt` 上得到 `EROFS`（`enforcement: "partial"`），`read-only` 在工作区内也得到 `EROFS`，保留的变量在同一所有者的两次运行之间存活，嵌套的 `tools.*` 绑定经 fd 7 往返到宿主，Layer B 的 `danger-full-access` 调用在外层配置内仍在 `/opt` 上得到 `EROFS`，本地 cwd 原样直通到宿主运行时
+  - 静态与契约门禁：`lint:style`（17/17 + TS 卫生）、`lint:links`（818/818，0 损坏）、`lint:requirements`（32/38 行引用测试）、`lint:docs`（36 个文件 / 18 对 / 225 个 schema 键，0 漂移）、`test:syntax`（131/131）、`lint:build`（263 个制品匹配）、`lint:types`、`preset:sync`、`check:upstream --strict-upgrades`（PASS，含 `auditPtcRuntimeContract`）、`check:preset-release`（61 个模块行可解析）
+
+### English
+
 Prerelease iteration on the DSH `0.4.1-alpha.1` line. It continues to publish to npm **`next`** without moving `latest` off `0.47.0`; DSH `0.4.0-rc.1–rc.2` users stay on `0.47.0` (`@latest` / `@dsh-0.4.0`). `0.48.0` becomes the `latest` line only when DSH `0.4.1` moves to rc/stable.
 
 > **Upgrade Notes:** Upgrading from `0.48.0-alpha.1` is in place; downgrading to `0.47.0` still requires uninstalling first or reinstalling an explicit version. Because `0.47.0` declares no `engines.dsh` upper bound, Discover on DSH `0.4.1-alpha.1` may still list it as a stable default — install `dsh-plugin-wsl-env@next` (or the exact prerelease) when on DSH `0.4.1-alpha.1`.
 
-### Added
+#### Added
 
 - **Native `run_code` inside WSL (`ptc-runtime-wsl`)**: a new app-level row wraps the root `ctx.ptcRuntime` so a `run_code` call whose cwd or sandbox policy resolves to a WSL workspace — a Layer B placeholder, a selected WSL execution host (following worktree `host.cwd` moves), or a Layer A UNC path — runs in a per-distro upstream `NodePtcRuntime` instead of on the Windows Host. The worker is the pinned peer's own self-contained `@deepseek-ai/dsh-ptc-runtime-node/process` bundle, started by the distro's Node and confined by the same `bwrap` profile the Session policy asks for (`workspace-write`, `read-only`); a Layer B `danger-full-access` call still runs inside the daemon-style outer profile while `environment-wsl-config` keeps its sandbox on. Because `wsl.exe` forwards only stdin/stdout/stderr, the worker's inherited fd 7 control channel is carried by a stdio multiplexer: an in-distro launcher (`src/ptc-wsl-launcher.ts`) and its host handle (`src/ptc-wsl-bridge.ts`), with the worker bundle and launcher staged content-addressed under `~/.cache/dsh-wsl/ptc` (`src/ptc-wsl-stage.ts`) and re-bound read-only whenever a writable grant covers that cache. Windows workspaces pass through unchanged. `run-code-guard` now lets `run_code` through on a confirmed WSL host only while this row is active, `wsl_doctor` drops its `exec-host.ptc-runtime` warning for the same reason, and the execution-host prompt note describes `run_code` as available; with the row disabled or its worker bundle unresolvable, `run_code` stays refused exactly as before. Config: `enabled`, `wslPath`, `nodePath`, `bootstrapNode`, `nodeSource`, `ptcBootstrapPath`, `remoteWorkspaceStore` (see `docs/CONFIGURATION.md`).
 
 - **Native Office preview path mapping**: `client/remote-workspace-display.js` now optionally wraps `remote:officePreview.open` (including lazy mounts) so placeholder display paths map back to Host coordinates while preserving `hostId`, view identity fields, and streamed progress frames; the optional remote-service wrapper is shared with `remote:officeKit.render` and covered by `auditOfficePreviewOpenContract`, unit, and browser tests.
 
-### Changed
+#### Changed
 
 - **DSH `0.4.1-alpha.1` session and permission modes**: both shipped WSL presets now carry `availability: hidden` with neutral copy (`WSL 环境` / `WSL 环境（旧版）`, English `WSL environment` / `WSL environment (legacy)`) because WSL workspaces select them automatically; upgrade migration flags the old shipped names and missing availability while preserving an operator-set `availability`, and `tool-plugin-market` follows the `profileContext` gate used by `ptc`. The non-workspace `chat` and `minimal` modes are never adopted by `auto-preset` or returned as a host fallback in server or client guards. Session-mode repair marks a repair that cannot apply to an already-locked live session `reloadRequired` (the UI shows a reload banner and stops retrying) and leaves unrecorded imported sessions unknown. A keyed WSL sandbox-boundary notice is mounted on `permission.confirmation.content` for `danger-full-access` only, leaving upstream `auto-review`'s `auto` slot untouched. Contract audits `auditSessionModesContract` and `auditPermissionConfirmationSlotContract` plus the pinned `test/fixtures/ptc.patch.dsh-0.4.1-alpha.1.yml` snapshot were added.
 - **Layer B preset follows the `ptc` preset**: `preset-wsl-exec-host` now derives from the DSH `0.4.1-alpha.1` `ptc` preset (Agent Mode) — `tool-registry-ptc` mounted so `run_code` is the program entry — with bound `tool-bash` enabled, `tool-pwsh` and `tool-cua` (`exposedTool: cua`) disabled, and the plugin's doctor and LSP rows in place; its display copy now says `run_code` runs inside WSL. `scripts/check-upstream-contract.mjs` gained `auditPtcRuntimeContract`, which reads the real upstream tree for the seams that reuse depends on (the `./process` export, `NodePtcRuntime`'s inject and method surface, `LaunchConfig` `node-script` + `bootstrapPath`, fd 7 behind `DSH_SUBPROCESS_CONTROL=pipe`, `host: 'bound'`, Layer B parity with `ptc.patch.yml`, and `Context.plugin()` as the mount primitive — the source-built vendor Cordis has no `use()` alias).
 
-### Fixed
+#### Fixed
 
 - **WSL shell caller cancellation**: a pre-aborted or mid-preparation caller signal now rejects `WslShellExecutor.execute()` with the caller's reason instead of booting the execution agent or falling back to a one-shot launch; an abort after the result settled leaves the outcome unchanged.
 
-### Verification
+#### Verification
 
 - Local gates on this checkout (2026-12-30), inside a real WSL distro with `bwrap` `0.11.1`:
   - `test:coverage`: **1001 tests — 993 passed, 0 failed, 8 skipped** (8 environment-conditional kernel `bwrap` skips: workspace cannot be placed off the temp area, and `/dev/kvm` absent); global lines/branches/functions **93.16% / 86.83% / 88.37%** (134 of 131 shipped modules measured + 4 allowlisted, every module clearing the 85/70/60 floors)
   - `test:browser` (headless Chromium): **62/62 passed, 0 failed, 0 skipped** (`client-coverage`: 20 files, lines **94.4%**, functions **89.6%**)
   - Real-machine `run_code` end to end: the real upstream `NodePtcRuntime` (`vendor/cordis` build) wrapped by `ptc-runtime-wsl`, the worker started through the launcher inside the kernel `bwrap` profile — `workspace-write` wrote inside the workspace and got `EROFS` on `/opt` (`enforcement: "partial"`), `read-only` got `EROFS` inside the workspace too, retained variables survived between two runs of one owner, a nested `tools.*` binding round-tripped to the Host over fd 7, a Layer B `danger-full-access` call still got `EROFS` on `/opt` inside the outer profile, and a local cwd passed through to the Host runtime untouched
-  - Static & contract gates: `lint:style` (17/17 + TS hygiene), `lint:links` (818/818, 0 broken), `lint:requirements` (32/38 rows cite tests), `lint:docs` (36 files / 18 pairs / 225 schema keys, 0 drifts), `test:syntax` (131/131), `lint:build` (263 artifacts match), `lint:types`, `preset:sync`, `check:upstream --strict-upgrades` (PASS, including `auditPtcRuntimeContract`), `check:preset-release` (61 module rows resolvable)
 
 ## [0.48.0-alpha.1] - 2026-12-29
 

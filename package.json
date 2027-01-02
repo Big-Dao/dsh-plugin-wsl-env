@@ -301,7 +301,8 @@
     "SUPPORT.zh.md"
   ],
   "scripts": {
-    "test": "pnpm run lint:style && pnpm run lint:links && pnpm run lint:requirements && pnpm run lint:docs && pnpm run test:syntax && pnpm run lint:build && pnpm run lint:types && pnpm run test:unit",
+    "test": "pnpm run test:static && pnpm run test:unit",
+    "test:static": "pnpm run lint:style && pnpm run lint:links && pnpm run lint:requirements && pnpm run lint:docs && pnpm run test:syntax && pnpm run lint:build && pnpm run lint:types",
     "lint:types": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "native:rebuild": "bash scripts/native-rebuild.sh",

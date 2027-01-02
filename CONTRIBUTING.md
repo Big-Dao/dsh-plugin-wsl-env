@@ -276,9 +276,15 @@ Every script above is wired in `package.json`. `pnpm test` runs `lint:style`,
 `prepublishOnly` runs `pnpm test` again at publish time, so a broken gate stops a
 release before the upload.
 
-CI runs `pnpm test` on Node 22 and 24, on both `ubuntu-latest` and
-`windows-latest`, `pnpm run test:coverage` on Node 24, and `pnpm run test:browser`
-on one Ubuntu runner after installing Chromium. The Windows runners are
+CI runs the static chain (`lint:style`, `lint:links`, `lint:requirements`,
+`lint:docs`, `test:syntax`, `lint:build`, `lint:types`) once in a dedicated `static`
+job on `ubuntu-latest`, and runs `test:unit` in a matrix of Node 22 and 24 on
+`ubuntu-latest` and `windows-latest` with `--test-shard` split across two parallel
+shards per leg (separate VMs, so host-level state cannot collide); the `static`
+job and unit shards start together without `needs` ordering. CI also runs
+`pnpm run test:coverage` on Node 24, and `pnpm run test:browser` on one Ubuntu
+runner with a cached Chromium install. Local `pnpm test` (and `prepublishOnly`)
+still runs `test:static` followed by `test:unit`. The Windows runners are
 there because the plugin targets Windows; the coverage thresholds need Node 22.8 or
 newer, which is why that job runs on one version.
 

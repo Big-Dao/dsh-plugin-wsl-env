@@ -53,6 +53,8 @@ permissions:
 env:
   HARNESS_REF: dsh-v0.4.1-alpha.2
   HARNESS_VERSION: "0.4.1-alpha.2"
+  # Bump when rootfs package set changes outside provision-wsl (which is also hashed in key)
+  WSL_ROOTFS_RECIPE: "1"
   NODE_VERSION: "24.22.3"
   PNPM_VERSION: "11.28.5"
   # Bump this whenever the Desktop build inputs below change (the .env.windows
@@ -103,11 +105,14 @@ jobs:
       # PR that only touches the plugin does not spend ~10 minutes rebuilding
       # it. A cache key's content is immutable, so a stale recipe cannot be
       # reused — editing this workflow changes the key (#88).
+      # corepack before setup-node so its pnpm cache resolves the pnpm store path
+      - run: corepack enable pnpm
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - run: corepack enable pnpm
+          cache: pnpm
+          cache-dependency-path: plugin/pnpm-lock.yaml
 
       # Prefer the official prebuilt Windows Desktop installer from the official
       # CDN (download.deepseek.com) over building Desktop from source: official
@@ -268,14 +273,76 @@ jobs:
           "DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://updates.example.invalid/" >> $env:GITHUB_ENV
           "DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=" >> $env:GITHUB_ENV
 
+
+      - name: Restore provisioned WSL rootfs cache
+        id: wslRootCache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cloud-wsl-rootfs
+          key: wsl-rootfs-${{ runner.os }}-r${{ env.WSL_ROOTFS_RECIPE }}-${{ hashFiles('plugin/.github/actions/provision-wsl/action.yml') }}
+
+      - name: Import cached WSL rootfs (if cached)
+        id: wslRootImport
+        shell: pwsh
+        env:
+          HAS_ROOTFS_CACHE: ${{ steps.wslRootCache.outputs.cache-hit }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outFile = $env:GITHUB_OUTPUT
+          $distro = "Ubuntu-24.04"
+          $rootDir = Join-Path $env:GITHUB_WORKSPACE "cloud-wsl-rootfs"
+          $tar = Join-Path $rootDir "ubuntu-24.04-base.tar"
+          if ($env:HAS_ROOTFS_CACHE -eq "true" -and (Test-Path -LiteralPath $tar)) {
+            try {
+              & wsl.exe --shutdown 2>&1 | Out-Null
+              & wsl.exe --unregister $distro 2>&1 | Out-Null
+              $global:LASTEXITCODE = 0
+              $dest = Join-Path $env:GITHUB_WORKSPACE "cloud-base-distro"
+              New-Item -ItemType Directory -Force -Path $dest | Out-Null
+              & wsl.exe --import $distro $dest $tar --version 2
+              if ($LASTEXITCODE -ne 0) { throw "cached rootfs import exited $LASTEXITCODE" }
+              $global:LASTEXITCODE = 0
+              & wsl.exe --set-default $distro
+              & wsl.exe -d $distro -u root --exec bash -lc "test -x /usr/bin/bwrap && id -u wsluser >/dev/null && test -f /etc/wsl.conf"
+              if ($LASTEXITCODE -ne 0) { throw "cached distro sanity check failed: exit=$LASTEXITCODE" }
+              $userName = (& wsl.exe -d $distro --exec id -un 2>&1 | Out-String).Trim()
+              if ($userName -ne "wsluser") { throw "cached distro default user is $userName, expected wsluser" }
+              "ok=true" | Out-File -FilePath $outFile -Encoding utf8 -Append
+              Write-Host "restored distro from cached rootfs (default user verified)"
+              exit 0
+            } catch {
+              Write-Host "::warning::Cached WSL rootfs unusable, falling back to full provisioning: $($_.Exception.Message)"
+              & wsl.exe --shutdown 2>&1 | Out-Null
+              & wsl.exe --unregister $distro 2>&1 | Out-Null
+              $global:LASTEXITCODE = 0
+            }
+          }
+          "ok=false" | Out-File -FilePath $outFile -Encoding utf8 -Append
+
+      # Full provisioning runs on cache miss or when cached rootfs failed checks.
       - name: Provision Ubuntu 24.04 and bwrap
+        if: steps.wslRootImport.outputs.ok != 'true'
         uses: ./plugin/.github/actions/provision-wsl
         with:
           distro: Ubuntu-24.04
           user: wsluser
-          # `unzip` extracts the Electron archive a first connection downloads;
-          # the rest are that runtime's shared libraries.
           extra-packages: unzip ${{ env.ELECTRON_RUNTIME_PACKAGES }}
+
+      - name: Export provisioned WSL rootfs for cache
+        if: steps.wslRootImport.outputs.ok != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $rootDir = Join-Path $env:GITHUB_WORKSPACE "cloud-wsl-rootfs"
+          New-Item -ItemType Directory -Force -Path $rootDir | Out-Null
+          $tar = Join-Path $rootDir "ubuntu-24.04-base.tar"
+          & wsl.exe -d Ubuntu-24.04 -u root --exec sync 2>&1 | Out-Null
+          & wsl.exe --shutdown 2>&1 | Out-Null
+          Remove-Item -LiteralPath $tar -Force -ErrorAction SilentlyContinue
+          & wsl.exe --export Ubuntu-24.04 $tar
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::rootfs export for cache failed; gate continues without saving cache" }
+          & wsl.exe --set-default Ubuntu-24.04
+          exit 0
 
       - name: Import the second probe distro
         shell: pwsh
@@ -284,9 +351,15 @@ jobs:
           $secondDistro = "Ubuntu-24.04-probe"
           $secondRoot = Join-Path $env:GITHUB_WORKSPACE "cloud-probe-distro"
           New-Item -ItemType Directory -Force -Path $secondRoot | Out-Null
-          $tar = Join-Path $secondRoot "ubuntu-24.04.tar"
-          & wsl.exe --export Ubuntu-24.04 $tar
-          if ($LASTEXITCODE -ne 0) { throw "Ubuntu 24.04 export failed: exit=$LASTEXITCODE" }
+          $rootDir = Join-Path $env:GITHUB_WORKSPACE "cloud-wsl-rootfs"
+          New-Item -ItemType Directory -Force -Path $rootDir | Out-Null
+          $tar = Join-Path $rootDir "ubuntu-24.04-base.tar"
+          if (-not (Test-Path -LiteralPath $tar)) {
+            & wsl.exe -d Ubuntu-24.04 -u root --exec sync 2>&1 | Out-Null
+            & wsl.exe --shutdown 2>&1 | Out-Null
+            & wsl.exe --export Ubuntu-24.04 $tar
+            if ($LASTEXITCODE -ne 0) { throw "Ubuntu 24.04 export failed: exit=$LASTEXITCODE" }
+          }
           & wsl.exe --import $secondDistro $secondRoot $tar --version 2
           if ($LASTEXITCODE -ne 0) { throw "second Ubuntu distro import failed: exit=$LASTEXITCODE" }
           & wsl.exe -d $secondDistro --exec true
@@ -351,6 +424,14 @@ jobs:
           if (-not (Test-Path (Join-Path $desktopPkgDir "package.json"))) {
             throw "desktop profile installed plugin verification failed: $desktopPkgDir"
           }
+
+      - name: Restore Playwright browser cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: playwright-win32-${{ runner.os }}-${{ hashFiles('plugin/pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-win32-${{ runner.os }}-
 
       - name: Prepare hosted probe runtime
         shell: pwsh

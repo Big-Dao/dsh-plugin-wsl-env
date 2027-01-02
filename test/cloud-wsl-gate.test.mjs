@@ -194,3 +194,36 @@ test("cloud-wsl-gate prefers verified official binary and falls back to source b
   assert.ok(DEFAULT_INSTALLER_SIGNER.length > 10);
   assert.deepEqual(installerCandidates("0.4.1-alpha.2").map((c) => c.channel), ["develop", "stable"]);
 });
+
+test("cloud WSL gate caches provisioned WSL rootfs and uses pnpm and Playwright caches", () => {
+  const wf = parse(workflow);
+  const steps = /** @type {any[]} */ (wf.jobs["desktop-plugin"].steps);
+  const byId = (/** @type {string} */ id) => steps.find((s) => s.id === id);
+  const byName = (/** @type {string} */ n) => steps.find((s) => s.name === n);
+  const rootCache = byId("wslRootCache");
+  const importCached = byId("wslRootImport");
+  const prov = steps.find((/** @type {any} */ s) => typeof s.uses === "string" && s.uses.includes("provision-wsl"));
+  const provExport = byName("Export provisioned WSL rootfs for cache");
+  const secondDistro = byName("Import the second probe distro");
+  assert.ok(rootCache && importCached && prov && provExport && secondDistro, "rootfs cache steps present");
+  assert.equal(rootCache.with.path, "cloud-wsl-rootfs");
+  assert.ok(String(rootCache.with.key).includes("WSL_ROOTFS_RECIPE") && String(rootCache.with.key).includes("action.yml"));
+  assert.equal(prov.if, "steps.wslRootImport.outputs.ok != 'true'");
+  assert.equal(provExport.if, "steps.wslRootImport.outputs.ok != 'true'");
+  const importRun = String(importCached.run);
+  assert.ok(importRun.includes("wsl.exe --import") && importRun.includes("wsluser") && importRun.includes("ok=true") && importRun.includes("ok=false"));
+  const catchPart = importRun.slice(importRun.lastIndexOf("} catch {"));
+  assert.ok(catchPart.includes("--unregister") && !catchPart.includes("ok=true"), "fallback cleans partial import before full provision");
+  const secondRun = String(secondDistro.run);
+  assert.ok(secondRun.includes("ubuntu-24.04-base.tar") && secondRun.includes("Test-Path"), "second distro reuses base tar without re-export");
+
+  const nodeStep = steps.find((/** @type {any} */ s) => typeof s.uses === "string" && s.uses.startsWith("actions/setup-node"));
+  assert.equal(nodeStep.with.cache, "pnpm");
+  const nodeIdx = steps.indexOf(nodeStep);
+  const coreIdx = steps.findIndex((/** @type {any} */ s) => String(s.run ?? "") === "corepack enable pnpm");
+  assert.ok(coreIdx >= 0 && coreIdx < nodeIdx, "corepack enabled before setup-node so pnpm cache resolves");
+  assert.ok(steps.some((/** @type {any} */ s) => s.name === "Restore Playwright browser cache"));
+  const ciWf = parse(readFileSync(resolve(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const browserJob = ciWf.jobs.browser;
+  assert.ok(browserJob.steps.some((/** @type {any} */ s) => s.name === "Restore Playwright browser cache"));
+});

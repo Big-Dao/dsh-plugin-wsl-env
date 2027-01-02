@@ -65,13 +65,16 @@ async function run(ctx, config) {
     for await (const chunk of handle.output) text += chunk.toString("utf8");
   })().catch(() => {});
 
-  // The login shell sources its profile before the first prompt, so the commands
-  // go in well after the spawn rather than racing the prompt.
-  await delay(Number(process.env.DSH_WSL_ENV_PROBE_SETTLE_MS ?? "10000"));
-  handle.write(
-    `pwd; echo PROBE-$((6*7)); echo DISTRO=\${WSL_DISTRO_NAME:-unset}; echo SESSION=\${DSH_SESSION_ID:-unset}; echo SHELL=$SHELL\n`,
-  );
-  await delay(Number(process.env.DSH_WSL_ENV_PROBE_READ_MS ?? "12000"));
+  // Wait for a readiness token from the shell itself instead of sleeping the
+  // whole budget: the typed command uses '' concatenation so a PTY's input echo
+  // never contains the bare token. The env budgets remain the MAXIMUM wait
+  // (defaults 10s / 12s; Cloud Gate passes 30s / 30s as upper bounds).
+  const settleMs = budgetMs(process.env.DSH_WSL_ENV_PROBE_SETTLE_MS, 10000);
+  const readMs = budgetMs(process.env.DSH_WSL_ENV_PROBE_READ_MS, 12000);
+  handle.write("echo DSHREADY_''OK" + String.fromCharCode(10));
+  await waitForText(() => text, "DSHREADY_OK", settleMs);
+  handle.write("pwd; echo PROBE-$((6*7)); echo DISTRO=${WSL_DISTRO_NAME:-unset}; echo SESSION=${DSH_SESSION_ID:-unset}; echo SHELL=$SHELL; echo DSHEND_''OK" + String.fromCharCode(10));
+  await waitForText(() => text, "DSHEND_OK", readMs);
 
   report("OUTPUT-BEGIN");
   for (const line of text.split(/\r?\n/)) {
@@ -103,4 +106,34 @@ async function run(ctx, config) {
  */
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Parse a non-negative integer budget from an env string.
+ * @param {string | undefined} raw - raw env value.
+ * @param {number} fallbackMs - fallback when unset or not a safe integer.
+ * @returns {number} the budget in milliseconds.
+ */
+function budgetMs(raw, fallbackMs) {
+  const n = Number(String(raw ?? "").trim());
+  return Number.isSafeInteger(n) && n >= 0 ? n : fallbackMs;
+}
+
+/**
+ * Poll until the accumulated text contains `needle` or `timeoutMs` elapses.
+ * Resolves as soon as the token arrives rather than waiting the full budget.
+ * @param {() => string} read - returns the latest terminal output buffer.
+ * @param {string} needle - token that does not appear in the typed command.
+ * @param {number} timeoutMs - maximum wait in milliseconds.
+ * @param {number} [intervalMs] - poll interval in ms (default 50).
+ * @returns {Promise<boolean>} true when token arrived, false on timeout.
+ */
+export async function waitForText(read, needle, timeoutMs, intervalMs = 50) {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    if (read().includes(needle)) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await delay(Math.max(1, Math.min(intervalMs, remaining)));
+  }
 }

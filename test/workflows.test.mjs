@@ -383,3 +383,20 @@ test("release workflow reads the first npm pack entry in both array and object s
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ci: static gate runs once in static job while unit shards run test:unit with test-shard", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(pkg.scripts.test, "pnpm run test:static && pnpm run test:unit");
+  const ci = workflows.get("ci.yml");
+  const st = ci.jobs.static;
+  assert.ok(st, "static job exists");
+  const stRuns = runsOf(st).join("\n");
+  assert.match(stRuns, /test:static/);
+  const job = ci.jobs.test;
+  assert.deepEqual(job.strategy.matrix.shard, [1, 2]);
+  const runs = runsOf(job).join("\n");
+  assert.match(runs, /--test-shard=/);
+  assert.ok(!runs.includes("pnpm test\n") && !runs.split("\n").some((l) => l.trim() === "pnpm test"), "unit jobs do not duplicate static chain");
+  assert.ok(runs.includes("test:static") === false);
+  assert.equal(st.needs, undefined, "static and unit run concurrently");
+});

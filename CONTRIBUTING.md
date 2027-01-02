@@ -285,8 +285,16 @@ newer, which is why that job runs on one version.
 `.github/workflows/cloud-wsl-gate.yml` adds an independent hosted DeepSeek
 Harness Desktop and WSL gate. On pushes and pull requests targeting `main` that
 touch the plugin sources, composition, probes or that workflow (and on manual
-`workflow_dispatch`), it builds the unsigned Windows Desktop package from the
-upstream tag on `windows-latest` — cached by pinned tag and workflow recipe —
+`workflow_dispatch`), it first downloads the official prebuilt Windows Desktop installer for the
+pinned `HARNESS_VERSION` from the official CDN (`download.deepseek.com`;
+`develop` channel preferred for prereleases, `stable` for stable releases),
+records its sha256, verifies its Authenticode signature against the official
+signer and matching `dsh --version`, and installs it silently. If download,
+verification or install fails (or manual `workflow_dispatch` sets
+`force_source_build=true`), it falls back to building the unsigned Windows
+Desktop package from the upstream tag on `windows-latest` — that source-build
+output is cached by pinned tag and workflow recipe, and that cache is neither
+restored nor saved on the official-binary path —
 provisions Ubuntu 24.04 through `.github/actions/provision-wsl`, uses
 the desktop app's bundled CLI to create a `wsl` profile, installs the local
 checkout into that profile, verifies the composed dump contains

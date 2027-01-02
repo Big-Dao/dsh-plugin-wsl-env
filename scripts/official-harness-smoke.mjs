@@ -105,6 +105,20 @@ export function installerUrl(version, channel = CDN_CHANNEL) {
 }
 
 /**
+ * Ordered CDN candidates for a fixed official Windows installer version.
+ * Prerelease builds (alpha/rc) are published on the `develop` channel and
+ * stable releases on `stable`; the other channel is tried as a fallback.
+ * The `nightly` channel is never queried for an exact version pin.
+ * @param {string} version - exact version, with or without a leading `v`.
+ * @returns {Array<{ channel: string, name: string, url: string }>} ordered CDN candidates.
+ */
+export function installerCandidates(version) {
+  const bare = String(version).replace(/^v/, "");
+  const channels = bare.includes("-") ? ["develop", "stable"] : ["stable", "develop"];
+  return channels.map((channel) => ({ channel, ...installerUrl(bare, channel) }));
+}
+
+/**
  * Resolve the official installer at an exact version. No official checksum is
  * published alongside the CDN object, so the smoke records the downloaded
  * file's own sha256 instead of verifying a published one (the design requires

@@ -6,6 +6,11 @@ on:
     # surface without waiting for the next plugin commit.
     - cron: "23 4 * * 1"
   workflow_dispatch:
+    inputs:
+      force_source_build:
+        description: "Skip the official Windows installer download and force the source build fallback"
+        type: boolean
+        default: false
   push:
     branches: [main]
     # Documentation-only changes cannot move the plugin, the composition or the
@@ -98,21 +103,110 @@ jobs:
       # PR that only touches the plugin does not spend ~10 minutes rebuilding
       # it. A cache key's content is immutable, so a stale recipe cannot be
       # reused — editing this workflow changes the key (#88).
-      - name: Restore the built Desktop
-        id: desktop-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: harness/apps/desktop/.desktop-build/targets/win-x64
-          key: dsh-desktop-win-x64-${{ runner.os }}-${{ env.HARNESS_REF }}-r${{ env.DESKTOP_BUILD_RECIPE }}
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
       - run: corepack enable pnpm
 
+      # Prefer the official prebuilt Windows Desktop installer from the official
+      # CDN (download.deepseek.com) over building Desktop from source: official
+      # alpha/rc builds publish installers to the develop channel and stable
+      # builds to stable (installerCandidates orders the two channels for
+      # HARNESS_VERSION). Downloaded bytes must pass Authenticode signature
+      # verification with the official signer and dsh --version matching
+      # HARNESS_VERSION (same checks as scripts/official-harness-smoke.ps1).
+      # Any failure is caught and falls back to the source build below.
+      - name: Download official Windows Desktop binary (preferred)
+        id: officialDesktop
+        shell: pwsh
+        env:
+          FORCE_SOURCE_BUILD: ${{ inputs.force_source_build }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outFile = $env:GITHUB_OUTPUT
+          $installDir = Join-Path $env:GITHUB_WORKSPACE "cloud-official-desktop"
+          if ($env:FORCE_SOURCE_BUILD -eq "true") {
+            Write-Host "force_source_build=true: skipping official binary download, forcing source build"
+            "installed=false" | Out-File -FilePath $outFile -Encoding utf8 -Append
+            exit 0
+          }
+          try {
+            $smokeFile = Join-Path $env:GITHUB_WORKSPACE "plugin/scripts/official-harness-smoke.mjs"
+            $smokeUrl = ([Uri]$smokeFile).AbsoluteUri
+            $nodeExpr = 'import(process.argv[1]).then(m => { const signer = m.DEFAULT_INSTALLER_SIGNER; const candidates = m.installerCandidates(process.argv[2]); process.stdout.write(JSON.stringify({ signer, candidates })); })'
+            $resolvedJson = & node -e $nodeExpr $smokeUrl $env:HARNESS_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "installerCandidates resolution exited $LASTEXITCODE" }
+            $resolved = $resolvedJson | ConvertFrom-Json
+            $signer = [string]$resolved.signer
+            $chosen = $null
+            foreach ($cand in $resolved.candidates) {
+              try {
+                $head = Invoke-WebRequest -Uri $cand.url -Method Head -UseBasicParsing -TimeoutSec 30
+                if ($head.StatusCode -ge 200 -and $head.StatusCode -lt 400) { $chosen = $cand; break }
+              } catch {
+                Write-Host "candidate $($cand.channel) unavailable: $($_.Exception.Message)"
+              }
+            }
+            if ($null -eq $chosen) { throw "no official CDN installer found for $($env:HARNESS_VERSION)" }
+
+            $dlDir = Join-Path $env:GITHUB_WORKSPACE "cloud-official-installer"
+            New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+            $installer = Join-Path $dlDir $chosen.name
+            Invoke-WebRequest -Uri $chosen.url -OutFile $installer -UseBasicParsing -TimeoutSec 600
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+            Write-Host "official installer sha256=$hash url=$($chosen.url)"
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($sig.Status -ne "Valid") { throw "installer Authenticode status is $($sig.Status): $($sig.StatusMessage)" }
+            $expectedPrefix = "CN=" + [string][char]34 + $signer + [string][char]34
+            $subject = $sig.SignerCertificate.Subject
+            if (-not $subject.StartsWith($expectedPrefix)) { throw "installer signer is $subject, expected $expectedPrefix" }
+
+            if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+            $proc = Start-Process -FilePath $installer -ArgumentList @("/S", "/D=$installDir") -PassThru
+            if (-not $proc.WaitForExit(600000)) {
+              try { $proc.Kill() } catch {}
+              throw "official installer did not finish within 600s"
+            }
+            if ($proc.ExitCode -ne 0) { throw "official installer exited $($proc.ExitCode)" }
+
+            $exePath = Join-Path $installDir "DeepSeek Harness.exe"
+            if (-not (Test-Path -LiteralPath $exePath)) {
+              $found = Get-ChildItem -LiteralPath $installDir -Filter "DeepSeek Harness.exe" -Recurse -File | Where-Object { $_.Name -notmatch "(?i)uninstall" } | Select-Object -First 1
+              if ($found) { $exePath = $found.FullName }
+            }
+            if (-not (Test-Path -LiteralPath $exePath)) { throw "DeepSeek Harness.exe not found under $installDir" }
+            $appDir = Split-Path $exePath -Parent
+            $appAsar = Join-Path $appDir "resources\app.asar"
+            $dshCommand = Join-Path $appDir "resources\runtime\cli\bin\dsh.cmd"
+            if (-not (Test-Path -LiteralPath $appAsar)) { throw "installed app.asar missing under $appDir" }
+            if (-not (Test-Path -LiteralPath $dshCommand)) { throw "installed dsh.cmd missing under $appDir" }
+            $verOut = & $dshCommand "--version" 2>&1 | Out-String
+            $mVer = [regex]::Match($verOut, "(?m)^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?")
+            $foundVer = $mVer.Value
+            if ($foundVer -ne $env:HARNESS_VERSION) { throw "installed dsh version is $foundVer, expected $($env:HARNESS_VERSION)" }
+            "installed=true" | Out-File -FilePath $outFile -Encoding utf8 -Append
+            "dir=$appDir" | Out-File -FilePath $outFile -Encoding utf8 -Append
+            Write-Host "official binary ready at $appDir (version $foundVer); source build skipped"
+          } catch {
+            Write-Host "::warning::Official Windows Desktop binary path failed: $($_.Exception.Message) -- falling back to source build"
+            if (Test-Path -LiteralPath $installDir) { Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction SilentlyContinue }
+            "installed=false" | Out-File -FilePath $outFile -Encoding utf8 -Append
+            exit 0
+          }
+
+      # Source-build cache is only restored (and only saved) when the official
+      # installer path did not supply a Desktop.
+      - name: Restore the built Desktop
+        id: desktop-cache
+        if: steps.officialDesktop.outputs.installed != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness/apps/desktop/.desktop-build/targets/win-x64
+          key: dsh-desktop-win-x64-${{ runner.os }}-${{ env.HARNESS_REF }}-r${{ env.DESKTOP_BUILD_RECIPE }}
+
       - name: Prepare upstream Harness toolchain
-        if: steps.desktop-cache.outputs.cache-hit != 'true'
+        if: steps.officialDesktop.outputs.installed != 'true' && steps.desktop-cache.outputs.cache-hit != 'true'
         working-directory: harness
         shell: pwsh
         run: |
@@ -121,7 +215,7 @@ jobs:
           pnpm install --frozen-lockfile --config.minimum-release-age=0
 
       - name: Build unsigned Windows Desktop
-        if: steps.desktop-cache.outputs.cache-hit != 'true'
+        if: steps.officialDesktop.outputs.installed != 'true' && steps.desktop-cache.outputs.cache-hit != 'true'
         working-directory: harness
         shell: pwsh
         run: |
@@ -141,33 +235,38 @@ jobs:
           DSH_DESKTOP_WINDOWS_COMPRESSION_LEVEL=3
           "@
           Set-Content -LiteralPath "apps/desktop/.env.windows" -Value $envFile -Encoding utf8
-          # The runner's MSVC (14.52 since 2026-12-13) hard-errors on the
-          # <experimental/coroutine> include that the pinned rc.1's
-          # experimental/app-cast still uses (STL1011); every gate run from
-          # 118dc87 to dd851a1 died here, before any probe ran. The STL guard
-          # is a preprocessor macro, which `cl` takes from its CL environment
-          # variable. Upstream HEAD has dropped the include; the real fix is to
-          # bump HARNESS_REF to a tag that carries that, and MSVC says the
-          # option "will be REMOVED SOON" — this unblinds the gate until then.
+          # MSVC 14.52 STL1011 guard for experimental/app-cast coroutine header on pinned refs
           $env:CL = "/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
           pnpm run package:desktop:win:x64:dir -- --unsigned --build-version ${{ env.HARNESS_VERSION }}
 
-      # Runs on a cache hit too: the cached target is the build output, while
-      # the two paths every later step needs come from here either way.
+      # Runs for official installs, source-cache hits and source builds alike:
+      # resolves the Desktop layout relative to the executable directory.
       - name: Locate the Desktop package
         shell: pwsh
+        env:
+          OFFICIAL_INSTALLED: ${{ steps.officialDesktop.outputs.installed }}
+          OFFICIAL_DIR: ${{ steps.officialDesktop.outputs.dir }}
         run: |
           $ErrorActionPreference = "Stop"
-          $target = "harness\apps\desktop\.desktop-build\targets\win-x64"
-          $exe = Get-ChildItem -Path $target -Recurse -Filter "DeepSeek Harness.exe" |
-            Select-Object -First 1
-          if ($null -eq $exe) { throw "unsigned Windows Desktop executable was not produced or restored: $target" }
+          if ($env:OFFICIAL_INSTALLED -eq "true") {
+            $target = $env:OFFICIAL_DIR
+            $exe = Get-Item -LiteralPath (Join-Path $target "DeepSeek Harness.exe") -ErrorAction SilentlyContinue
+          } else {
+            $target = "harness\apps\desktop\.desktop-build\targets\win-x64"
+            $exe = Get-ChildItem -Path $target -Recurse -Filter "DeepSeek Harness.exe" | Select-Object -First 1
+          }
+          if ($null -eq $exe) { throw "Windows Desktop executable was not produced or restored: $target" }
           "DESKTOP_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
           $appAsar = Join-Path $exe.DirectoryName "resources\app.asar"
           if (-not (Test-Path $appAsar)) { throw "desktop app.asar was not produced: $appAsar" }
           $dshCommand = Join-Path $exe.DirectoryName "resources\runtime\cli\bin\dsh.cmd"
           if (-not (Test-Path $dshCommand)) { throw "desktop bundled dsh command was not produced: $dshCommand" }
           "DESKTOP_DSH=$dshCommand" >> $env:GITHUB_ENV
+          # Keep the pinned Desktop version from auto-updating mid-gate (same vars
+          # official-harness-smoke.ps1 sets for official installers).
+          "DSH_DESKTOP_AUTO_UPDATE_ENV=test" >> $env:GITHUB_ENV
+          "DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://updates.example.invalid/" >> $env:GITHUB_ENV
+          "DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=" >> $env:GITHUB_ENV
 
       - name: Provision Ubuntu 24.04 and bwrap
         uses: ./plugin/.github/actions/provision-wsl

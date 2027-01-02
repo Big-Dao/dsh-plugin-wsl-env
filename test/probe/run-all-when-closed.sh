@@ -401,18 +401,38 @@ for ((w = 0; w < POOL_WORKERS; w++)); do
   LANE_PIDS+=("$!")
 done
 
-PARALLEL_TOTAL=$((${#SERIAL_IDX[@]} + POOL_COUNT))
+# Iterate the actual parallel SUITE positions, never 0..count-1: exclusive
+# probes (e.g. agent-restart.sh mid-list) leave gaps in SUITE indices.
+PARALLEL_IDS=("${SERIAL_IDX[@]}" "${POOL_IDX[@]}")
+PARALLEL_TOTAL="${#PARALLEL_IDS[@]}"
 flushed=0
 while [ "$flushed" -lt "$PARALLEL_TOTAL" ]; do
   progressed=0
-  for ((i = 0; i < PARALLEL_TOTAL; i++)); do
-    if [ -f "$RUN_TMP/$i.done" ] && [ ! -f "$RUN_TMP/$i.flushed" ]; then
-      flush_one "$i"
+  for idx in "${PARALLEL_IDS[@]}"; do
+    if [ -f "$RUN_TMP/$idx.done" ] && [ ! -f "$RUN_TMP/$idx.flushed" ]; then
+      flush_one "$idx"
       flushed=$((flushed + 1))
       progressed=1
     fi
   done
-  if [ "$flushed" -lt "$PARALLEL_TOTAL" ] && [ "$progressed" = "0" ]; then sleep 0.2; fi
+  if [ "$flushed" -lt "$PARALLEL_TOTAL" ] && [ "$progressed" = "0" ]; then
+    # Fail-safe: once no background lane is still running, any task still
+    # lacking .done can never produce one — record it as FAIL, never spin.
+    if [ "$(jobs -pr | wc -l)" -eq 0 ]; then
+      for idx in "${PARALLEL_IDS[@]}"; do
+        if [ ! -f "$RUN_TMP/$idx.done" ]; then
+          : > "$RUN_TMP/$idx.out"
+          printf 'FAIL\n' > "$RUN_TMP/$idx.kind"
+          printf 'FAIL  %s (worker exited without a result)\n' "${SUITE[$idx]}" > "$RUN_TMP/$idx.verdict"
+          printf 'worker-exited\n' > "$RUN_TMP/$idx.fstatus"
+          printf '0\n' > "$RUN_TMP/$idx.ms"
+          : > "$RUN_TMP/$idx.done"
+        fi
+      done
+    else
+      sleep 0.2
+    fi
+  fi
 done
 for pid in "${LANE_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
 

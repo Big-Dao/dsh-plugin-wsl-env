@@ -928,6 +928,7 @@ shellTest("parallel probe lanes overlap, keep serial lane concurrent-safe, and r
     const logPath = join(dir, "suite.log");
     const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
       encoding: "utf8",
+      timeout: 30000,
       env: {
         ...process.env, STATE_DIR: stateDir,
         WSL_PROBE_SUITE: "watch.sh terminal.sh exec.sh agent-restart.sh",
@@ -965,6 +966,7 @@ shellTest("parallel probe runner records PASS, FAIL, timeout, and SKIP without m
     const logPath = join(dir, "suite.log");
     const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
       encoding: "utf8",
+      timeout: 30000,
       env: {
         ...process.env,
         WSL_PROBE_SUITE: "watch.sh exec.sh agent.sh sandbox.sh",
@@ -1004,6 +1006,7 @@ shellTest("DSH_WSL_ENV_PROBE_JOBS=1 keeps exact input order even for pool-listed
     }
     const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
       encoding: "utf8",
+      timeout: 30000,
       env: {
         ...process.env, ORDER_FILE: orderFile,
         WSL_PROBE_SUITE: "watch.sh terminal.sh exec.sh",
@@ -1076,6 +1079,39 @@ shellTest("sync-to-windows verifies mirror content and fails loudly when rsync e
       assert.match(failRun.stderr, /rsync exited 23/);
       assert.doesNotMatch(failRun.stdout, /mirror content verified/);
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+shellTest("parallel collector handles an exclusive probe in the middle of SUITE", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wsl-suite-mid-excl-"));
+  try {
+    const probesDir = join(dir, "probes");
+    mkdirSync(probesDir, { recursive: true });
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir);
+    for (const name of ["watch.sh", "agent-restart.sh", "terminal.sh", "electron-doctor.sh", "exec.sh"]) {
+      const p = join(probesDir, name);
+      writeFileSync(p, `#!/usr/bin/env bash\nif ls "$STATE_DIR"/live.* >/dev/null 2>&1 && [ "${name}" = "agent-restart.sh" ]; then exit 12; fi\nif [ "${name}" != "agent-restart.sh" ]; then touch "$STATE_DIR/live.${name}"; trap 'rm -f "$STATE_DIR/live.${name}"' EXIT; fi\nsleep 0.15\necho ok-${name}\n`);
+      chmodSync(p, 0o755);
+    }
+    const resultsPath = join(dir, "suite.results");
+    const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
+      encoding: "utf8",
+      timeout: 20000,
+      env: {
+        ...process.env, STATE_DIR: stateDir,
+        WSL_PROBE_SUITE: "watch.sh agent-restart.sh terminal.sh electron-doctor.sh exec.sh",
+        WSL_PROBE_DIR: probesDir, WSL_PROBE_SKIP_WAIT: "1",
+        DSH_WSL_ENV_PROBE_JOBS: "2",
+        WSL_PROBE_RESULTS: resultsPath, WSL_PROBE_LOG: join(dir, "suite.log"),
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.signal, null, "collector must not hang on sparse SUITE indices");
+    const resLines = readFileSync(resultsPath, "utf8").trim().split("\n").sort();
+    assert.deepEqual(resLines, ["PASS\tagent-restart.sh", "PASS\telectron-doctor.sh", "PASS\texec.sh", "PASS\tterminal.sh", "PASS\twatch.sh"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

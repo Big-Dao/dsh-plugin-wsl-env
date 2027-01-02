@@ -16,6 +16,7 @@
 
 import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
+import { Context } from "@deepseek-ai/cordis";
 import { apply } from "../lib/auto-preset.js";
 import { autoPresetSeam, publishAutoPresetSeam } from "../lib/auto-preset-seam.js";
 import { beginSessionRepair, endSessionRepair } from "../lib/session-mode-coordination.js";
@@ -103,9 +104,10 @@ const fakeCtx = ({ composed = "standard", select, controller, hasDefault = true,
     provide: (/** @type {string} */ name, /** @type {unknown} */ value) => {
       provided[name] = value;
     },
-    // The fake has no Cordis service store, so the takeover helper always sees
-    // a free name and registers the provision immediately.
-    reflect: { get: () => undefined },
+    // The fake's Cordis service store is empty, so the takeover helper always
+    // sees a free name and registers the provision immediately.
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     agentPresets,
     inject: (/** @type {string[]} */ names, /** @type {(scope: Record<string, unknown>) => void} */ callback) => {
       if (Array.isArray(names) && names.includes("settings") && settings !== undefined) {

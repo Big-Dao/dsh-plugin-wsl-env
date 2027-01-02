@@ -116,10 +116,12 @@ export declare class SessionModesService {
     private publishSeamFromStacks;
     private wrapPresetForObservation;
     /**
-     * Refuse a broken preset before `composeAgent` enters `ctx.agents.resume()`,
-     * preventing upstream rollback (`session/disposed` -> `api-session/removed`)
-     * from removing persisted sessions from the sidebar. Always active as a
-     * non-mutating safety guard even when `repairLegacySessions` is false.
+     * Refuse a broken preset before `composeAgent` enters `ctx.agents.create()`
+     * or `ctx.agents.resume()`, avoiding a failed mount and upstream rollback
+     * disposal. Since DSH 0.4.1-alpha.2 a stored session's `session/disposed`
+     * publishes `api-session/added` (`agentAvailable: false`) rather than
+     * `api-session/removed`, which is now reserved for absent/deleted records.
+     * Always active as a non-mutating safety guard even when `repairLegacySessions` is false.
      */
     private wrapComposeAgent;
     private wrapResolve;

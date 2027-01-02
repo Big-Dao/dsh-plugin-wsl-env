@@ -139,7 +139,7 @@ try {
   }
 
   Run-Step $state "harness" {
-    # The plugin's engines.dsh floor is >=0.4.1-alpha.1, which the `alpha` tag names;
+    # The plugin's engines.dsh floor is >=0.4.1-alpha.2, which the `alpha` tag names;
     # `next` and `latest` (0.4.0-rc.2) are below the floor and would stop at
     # `incompatible-version`. The installed version is recorded in the
     # report, so a later floor raise shows up as a failed `plugin` step.

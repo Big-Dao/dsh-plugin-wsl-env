@@ -86,6 +86,7 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     async stat(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["stat", p]); return { absolutePath: local + "\\hello.py" }; },
     async read(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["read", p]); return { absolutePath: local + "\\hello.py", text: "print(1)" }; },
     async readBytes(/** @type {string} */ _id, /** @type {{ path: string }} */ p) { calls.push(["readBytes", p]); return { absolutePath: local + "\\hello.py", data: new Uint8Array([1]) }; },
+    async writeBytes(/** @type {string} */ _id, /** @type {{ path: string }} */ p, /** @type {Uint8Array} */ data, /** @type {unknown} */ options) { calls.push(["writeBytes", p, options]); return { ok: true, value: { absolutePath: local + "\\hello.py", version: "v2", bytes: data.length } }; },
     async *changes(/** @type {string} */ _id, /** @type {{ path: string }} */ p, /** @type {AbortSignal} */ _lifetime) { calls.push(["changes", p]); yield { absolutePath: local + "\\hello.py", version: "v1" }; },
   };
   /** @type {Map<string, unknown>} */
@@ -111,6 +112,8 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
     const bytes = await files.readBytes("s1", { path: remote + "/hello.py" });
     assert.equal(bytes.absolutePath, remote + "/hello.py");
     assert.deepEqual([...bytes.data], [1]);
+    const written = await /** @type {any} */ (files).writeBytes("s1", { path: remote + "/hello.py" }, new Uint8Array([97, 98]), { kind: "replace", baseVersion: "v1" });
+    assert.deepEqual(written, { ok: true, value: { absolutePath: remote + "/hello.py", version: "v2", bytes: 2 } });
     const frames = [];
     for await (const frame of files.changes("s1", { path: remote + "/hello.py" }, new AbortController().signal)) frames.push(frame);
     assert.deepEqual(frames, [{ absolutePath: remote + "/hello.py", version: "v1" }]);
@@ -119,6 +122,7 @@ test("installed workspaceFiles wrapper returns listing and translates paths", as
       ["stat", { path: local + "\\hello.py" }],
       ["read", { path: local + "\\hello.py" }],
       ["readBytes", { path: local + "\\hello.py" }],
+      ["writeBytes", { path: local + "\\hello.py" }, { kind: "replace", baseVersion: "v1" }],
       ["changes", { path: local + "\\hello.py" }],
     ]);
     const metadata = [];

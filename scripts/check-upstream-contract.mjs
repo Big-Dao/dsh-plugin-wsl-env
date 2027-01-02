@@ -54,8 +54,8 @@
  *      setAllowedHosts/setCurrentHost/currentHost and fs-exec-host exposes
  *      `ExecHostFiles.files(handle)`.
  *  15. workspace-files location contract: `WorkspaceLocation` carries
- *      `hostId?: string` and `path: string`, all six `@Remote` methods
- *      (`read`, `readBytes`, `stat`, `changes`, `list`, `search`) accept
+ *      `hostId?: string` and `path: string`, all seven `@Remote` methods
+ *      (`read`, `readBytes`, `writeBytes`, `stat`, `changes`, `list`, `search`) accept
  *      `location: WorkspaceLocation`, `WorkspaceFileScope` exposes `roots`, and
  *      `sessionFileAddress` encodes `?host=<hostId>`.
  *
@@ -207,22 +207,34 @@ export const REVIEWED_UPGRADE_GUIDES = new Set([
   "v0.4.0-alpha.3/llm-type-map-declarations",
   "v0.4.0-rc.2/new-text-file-permissions",
   "v0.4.1-alpha.1/agent-preset-select",
+  "v0.4.1-alpha.1/api-session-removed-event",
   "v0.4.1-alpha.1/auto-review-response-review",
   "v0.4.1-alpha.1/browser-binary-results",
   "v0.4.1-alpha.1/cordis-bail-result",
+  "v0.4.1-alpha.1/cordis-class-dispatch",
+  "v0.4.1-alpha.1/cordis-component-type",
   "v0.4.1-alpha.1/cordis-fiber-error",
+  "v0.4.1-alpha.1/cordis-fiber-failure",
   "v0.4.1-alpha.1/cordis-fiber-liveness",
+  "v0.4.1-alpha.1/cordis-fiber-settle",
   "v0.4.1-alpha.1/cordis-fiber-signal",
+  "v0.4.1-alpha.1/cordis-get-visibility",
+  "v0.4.1-alpha.1/cordis-listener-disposer",
+  "v0.4.1-alpha.1/cordis-symbol-hosts",
   "v0.4.1-alpha.1/cua-preset-tools",
   "v0.4.1-alpha.1/deepseek-credential-sources",
   "v0.4.1-alpha.1/file-creation-mode",
   "v0.4.1-alpha.1/inbox-admitting-projection",
   "v0.4.1-alpha.1/local-shell-providers",
+  "v0.4.1-alpha.1/mcp-oversized-instructions",
   "v0.4.1-alpha.1/pi-ai-1-12-model-catalog",
   "v0.4.1-alpha.1/schedule-cleanup",
   "v0.4.1-alpha.1/session-modes",
   "v0.4.1-alpha.1/sidebar-text-preview",
+  "v0.4.1-alpha.1/web-search-default-search-api",
   "v0.4.1-alpha.1/workspace-installation-directory",
+  "v0.4.1-alpha.1/workspace-session-delete-client",
+  "v0.4.1-alpha.2/cordis-fiber-inject",
 ]);
 
 /** @typedef {Record<string, unknown>} Row */
@@ -762,6 +774,7 @@ export const WORKSPACE_FILES_CONTRACT_SOURCES = Object.freeze({
 export const WORKSPACE_FILES_METHODS = Object.freeze([
   "read",
   "readBytes",
+  "writeBytes",
   "stat",
   "changes",
   "list",
@@ -1953,12 +1966,12 @@ export function auditPtcRuntimeContract(upstreamDir, pluginRoot = ROOT) {
   const controlText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", controlRel);
   const registryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", registryRel);
   const ptcPresetText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", ptcPresetRel);
-  // The distro runtime mounts through `Context.plugin()`; `use()` is only an
-  // alias on the published package, so the vendored source tree is the authority.
+  // The distro runtime mounts through `Context.use()`; `plugin()` is a
+  // deprecated alias on 4.3.1-alpha.3, so the vendored source tree is the authority.
   const cordisRegistryRel = "vendor/cordis/src/registry.ts";
   const cordisRegistryText = readUpstream(upstreamDir, errors, "auditPtcRuntimeContract", cordisRegistryRel);
-  if (cordisRegistryText !== undefined && !/^\s*plugin\s*\(\s*plugin:\s*Plugin\b/mu.test(cordisRegistryText)) {
-    errors.push(`${cordisRegistryRel}: Context no longer declares plugin(plugin: Plugin, ...); align src/ptc-runtime-wsl.ts distro runtime mount`);
+  if (cordisRegistryText !== undefined && !/^\s*use<P extends Component>\(plugin: P\b/mu.test(cordisRegistryText)) {
+    errors.push(`${cordisRegistryRel}: Context no longer declares use<P extends Component>(plugin: P, ...); align src/ptc-runtime-wsl.ts distro runtime mount`);
   }
 
   if (pkgText !== undefined) {

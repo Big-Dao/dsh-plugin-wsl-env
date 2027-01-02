@@ -22,8 +22,10 @@
  * provider still in place).
  *
  * Guards:
- * - `ctx.reflect.get(name, false)` reads the store including an UNLOADING
- *   implementation, so a slot that is about to free still reads as occupied.
+ * - `ctx[Context.services].store` keyed by `ctx[Context.isolate]` reads the
+ *   store including an UNLOADING implementation, so a slot that is about to
+ *   free still reads as occupied (Cordis 4.3.1-alpha.3 removed the second
+ *   `strict` argument of `get` and hides not-ready provisions from `get`).
  * - The handler never registers from a fiber that is itself unloading: the
  *   release it observes can be its own disposal, and a provision registered
  *   then would be owned by a dying fiber.
@@ -34,7 +36,7 @@
  * @module dsh-plugin-wsl-env/service-takeover
  */
 
-import { FiberState, type Context } from "@deepseek-ai/cordis";
+import { Context, FiberState } from "@deepseek-ai/cordis";
 
 /**
  * Register a same-name takeover provider now, or after the outgoing provision
@@ -46,8 +48,11 @@ import { FiberState, type Context } from "@deepseek-ai/cordis";
  *   the registration and owns the cleanup).
  */
 export function mountTakeover(ctx: Context, service: string, mount: () => void): void {
-  /** Whether the service store still holds an implementation, unloading included. */
-  const occupied = (): boolean => ctx.reflect.get(service, false) !== undefined;
+  /** Whether the service store holds an implementation in this isolation realm, unloading included. */
+  const occupied = (): boolean => {
+    const key = ctx[Context.isolate][service];
+    return key !== undefined && ctx[Context.services].store[key] !== undefined;
+  };
   if (!occupied()) {
     mount();
     return;

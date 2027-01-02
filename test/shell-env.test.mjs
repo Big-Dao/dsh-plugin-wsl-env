@@ -139,7 +139,8 @@ async function mount({ withAgents = false, fakeWsl = false, config = CONFIG, liv
   process.env.PATH = fakeWsl ? fakeBin : emptyPath;
   let fiber;
   try {
-    fiber = await ctx.plugin(shellEnvRow, config);
+    fiber = ctx.use(shellEnvRow, config);
+    await fiber;
   } catch (error) {
     process.env.PATH = savedPath;
     throw error;

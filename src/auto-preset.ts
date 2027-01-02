@@ -285,7 +285,7 @@ type AutoPresetContext = Context & {
     defaultId: string | undefined,
     select: (agent: CreatedAgentView, presetId: string) => Promise<string>,
   },
-  on: (event: "agent/created", listener: (payload: { agent?: CreatedAgentView } | undefined) => void) => () => boolean,
+  on: (event: "agent/created", listener: (payload: { agent?: CreatedAgentView } | undefined) => void) => () => void,
   sessionController?: { agents?: SessionAgentFacade },
 };
 

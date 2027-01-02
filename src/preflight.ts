@@ -178,7 +178,7 @@ type PreflightContext = Context & {
   agents?: { list: () => PreflightAgent[] },
   /** The preset's own filesystem (`wsl-fs`), as far as the skill-root check reads it; absent in the unit tests. */
   fs?: SkillReadFs,
-  on: (event: "agent/created", listener: (payload: { agent?: PreflightAgent } | undefined) => void) => () => boolean,
+  on: (event: "agent/created", listener: (payload: { agent?: PreflightAgent } | undefined) => void) => () => void,
 };
 
 /** The three reads the skill-root check needs from the preset's filesystem. */

@@ -8,6 +8,7 @@
 
 import { createImmediateChecks } from "./check-harness.mjs";
 import assert from "node:assert/strict";
+import { Context } from "@deepseek-ai/cordis";
 import { mountTakeover } from "../lib/service-takeover.js";
 
 const { check, summary } = createImmediateChecks();
@@ -22,8 +23,17 @@ const makeCtx = (occupied) => {
   /** @type {Array<(name: string, value: unknown) => void>} */
   const listeners = [];
   let held = occupied ? {} : undefined;
+  const isolateKey = Symbol("svc-isolate");
+  /** @type {Record<symbol, unknown>} */
+  const store = Object.create(null);
+  const syncStore = () => {
+    if (held === undefined) delete store[isolateKey];
+    else store[isolateKey] = { name: "svc", value: held };
+  };
+  syncStore();
   const ctx = /** @type {import("@deepseek-ai/cordis").Context} */ (/** @type {*} */ ({
-    reflect: { get: () => held },
+    [Context.services]: { store },
+    [Context.isolate]: { svc: isolateKey },
     fiber: { state: 2 /* FiberState.ACTIVE, a const enum the build inlines */ },
     logger: { warn: () => {}, debug: () => {} },
     on: (/** @type {string} */ _event, /** @type {(name: string, value: unknown) => void} */ fn) => {
@@ -38,6 +48,7 @@ const makeCtx = (occupied) => {
     ctx,
     release: () => {
       held = undefined;
+      syncStore();
       for (const fn of [...listeners]) fn("svc", undefined);
     },
     listenerCount: () => listeners.length,

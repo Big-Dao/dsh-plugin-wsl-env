@@ -168,7 +168,7 @@ interface ShellEnvAgent {
 /** The optional lifecycle slice used to warm facts only for active distros. */
 interface ShellEnvLifecycle {
   /** The harness's agent-created event. */
-  on?: (event: "agent/created", listener: (payload: { agent?: ShellEnvAgent } | undefined) => void) => () => boolean;
+  on?: (event: "agent/created", listener: (payload: { agent?: ShellEnvAgent } | undefined) => void) => () => void;
   /** The live agents at mount time. */
   agents?: { list: () => ShellEnvAgent[] };
 }

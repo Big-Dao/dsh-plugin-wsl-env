@@ -806,16 +806,16 @@ export function apply(ctx: Context, config: PtcRuntimeWslConfig, seams?: PtcRunt
           },
         });
 
-        // `plugin()` is the mount primitive on every Cordis 4 line; `use()` is
-        // an alias the published package carries but the source-built vendor
-        // tree does not, so prefer `plugin` and fall back to `use`.
+        // `use()` is the mount primitive on Cordis 4.3.1-alpha.3 in both the
+        // source-built vendor tree and the published package; `plugin()` is a
+        // deprecated alias kept as a fallback for older Cordis 4 lines.
         const mountable = distroCtx as unknown as {
-          plugin?: (plugin: unknown, pluginConfig: Record<string, unknown>) => PromiseLike<unknown> & { dispose: () => Promise<void> };
           use?: (plugin: unknown, pluginConfig: Record<string, unknown>) => PromiseLike<unknown> & { dispose: () => Promise<void> };
+          plugin?: (plugin: unknown, pluginConfig: Record<string, unknown>) => PromiseLike<unknown> & { dispose: () => Promise<void> };
         };
-        const mount = mountable.plugin ?? mountable.use;
+        const mount = mountable.use ?? mountable.plugin;
         if (mount === undefined) {
-          throw new Error("ptc-runtime-wsl: the host Cordis context exposes neither plugin() nor use()");
+          throw new Error("ptc-runtime-wsl: the host Cordis context exposes neither use() nor plugin()");
         }
         const fiber = mount.call(distroCtx, NodePtcRuntimeCtor, {
           ...inheritedConfig,

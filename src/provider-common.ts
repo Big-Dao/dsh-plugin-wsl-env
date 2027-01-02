@@ -414,7 +414,7 @@ export class ProviderRuntimeBook {
 /** The lifecycle slice the session-end wiring listens on. */
 export interface SessionLifecycle {
   /** The harness's agent-disposed event, carrying the agent that left. */
-  on: (event: "agent/disposed", listener: (payload: { agent?: { id: string } | undefined } | undefined) => void | Promise<void>) => () => boolean;
+  on: (event: "agent/disposed", listener: (payload: { agent?: { id: string } | undefined } | undefined) => void | Promise<void>) => () => void;
 }
 
 /** The registry slice a provider's session-end wiring drives. */

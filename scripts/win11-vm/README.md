@@ -61,7 +61,7 @@ Remove-VM dsh-a4-clean -Force; Remove-Item C:\Hyper-V\dsh-a4\* -Recurse -Force
 ## Known limits, stated up front
 
 - The guest installs DSH from **npm `alpha`** (`@deepseek-ai/dsh@alpha`). The
-  plugin's `engines.dsh` floor is `>=0.4.1-alpha.1`; `next` and `latest`
+  plugin's `engines.dsh` floor is `>=0.4.1-alpha.2`; `next` and `latest`
   (`0.4.0-rc.2`) are below the floor and stop at `incompatible-version`. The
   installed `dsh --version` is in the report.
 - The guest is LTSC evaluation media: 90-day licence, no Store. That is a feature here

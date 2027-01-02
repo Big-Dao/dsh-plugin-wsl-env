@@ -202,7 +202,7 @@ export interface SessionLifecycle {
         agent?: {
             id: string;
         } | undefined;
-    } | undefined) => void | Promise<void>) => () => boolean;
+    } | undefined) => void | Promise<void>) => () => void;
 }
 /** The registry slice a provider's session-end wiring drives. */
 interface SessionRuntimeRegistry {

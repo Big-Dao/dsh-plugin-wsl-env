@@ -277,9 +277,9 @@ async function listenOver(connection) {
  */
 async function mount(wslPath) {
   const ctx = new Context();
-  const connectionFiber = ctx.plugin(ConnectionStub);
-  await connectionFiber.await();
-  await ctx.plugin(PluginManagerStub).await();
+  const connectionFiber = ctx.use(ConnectionStub);
+  await connectionFiber;
+  await ctx.use(PluginManagerStub);
   const connection = ctx.get("connection");
   assert.ok(connection instanceof ConnectionStub, "the connection service is provided under its name");
   statusRow.apply(ctx, statusRow.Config({ wslPath }));

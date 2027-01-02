@@ -175,12 +175,12 @@ check("the message is empty, plain, or marked", () => {
 
 check("the mount survives a host without a plugin-manager", async () => {
   const ctx = new Context();
-  const fiber = await ctx.plugin(rowModule, { enabled: true });
+  const fiber = ctx.use(rowModule, { enabled: true });
+  await fiber;
   // No crash, no component failure: the missing service is a debug line and
   // the first timer sits 2-10 minutes out, unref'd. Dispose immediately so no
   // timer outlives the check.
-  const disposable = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (fiber);
-  await disposable?.dispose?.();
+  await fiber.dispose();
   assert.equal(currentUpdateFact(), undefined, "a degraded mount publishes no fact");
 });
 
@@ -202,22 +202,23 @@ check("the mount wires a provided plugin-manager through the real cordis", async
     },
   };
   const ctx = new Context();
-  await ctx.plugin(host);
+  await ctx.use(host);
   // The row's first check waits 2-10 minutes by design; the wiring check only
   // proves the service resolves and the row mounts, then stops the timers.
-  await ctx.plugin(rowModule, { enabled: true });
+  await ctx.use(rowModule, { enabled: true });
   assert.deepEqual(asked, [], "no check before the jittered delay");
-  const fiber = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (await ctx.plugin(rowModule, { enabled: false }));
-  await fiber?.dispose?.();
+  const fiber = ctx.use(rowModule, { enabled: false });
+  await fiber;
+  await fiber.dispose();
   setUpdateFact(undefined);
 });
 
 check("enabled: false mounts nothing at all", async () => {
   setUpdateFact(undefined);
   const ctx = new Context();
-  const fiber = await ctx.plugin(rowModule, { enabled: false });
-  const disposable = /** @type {{ dispose?: () => Promise<void> } | undefined} */ (fiber);
-  await disposable?.dispose?.();
+  const fiber = ctx.use(rowModule, { enabled: false });
+  await fiber;
+  await fiber.dispose();
   assert.equal(currentUpdateFact(), undefined, "a disabled row publishes no fact");
 });
 
@@ -244,7 +245,8 @@ check("concurrent checks share one registry read", async () => {
 check("disposing the row clears the published fact", async () => {
   setUpdateFact({ installed: "0.19.0", latest: "0.20.0", incompatible: false, checkedAt: 1 });
   const ctx = new Context();
-  const fiber = /** @type {{ dispose: () => Promise<void> }} */ (await ctx.plugin(rowModule, { enabled: true }));
+  const fiber = ctx.use(rowModule, { enabled: true });
+  await fiber;
   await fiber.dispose();
   assert.equal(currentUpdateFact(), undefined, "a hot reload must not serve the old row's fact until its own first check");
 });
@@ -252,9 +254,11 @@ check("disposing the row clears the published fact", async () => {
 check("an old disposer does not clear the replacement row's fact or invalidate its owner", async () => {
   setUpdateFact(undefined);
   const firstCtx = new Context();
-  const first = /** @type {{ dispose: () => Promise<void> }} */ (await firstCtx.plugin(rowModule, { enabled: true }));
+  const first = firstCtx.use(rowModule, { enabled: true });
+  await first;
   const secondCtx = new Context();
-  const second = /** @type {{ dispose: () => Promise<void> }} */ (await secondCtx.plugin(rowModule, { enabled: true }));
+  const second = secondCtx.use(rowModule, { enabled: true });
+  await second;
   const staged = { installed: "0.19.0", latest: "0.20.0", incompatible: false, checkedAt: 2 };
   setUpdateFact(staged);
   await first.dispose();
@@ -277,7 +281,8 @@ check("an in-flight check from a disposed row does not republish a stale fact", 
     },
   };
   const ctx = new Context();
-  const fiber = /** @type {{ dispose: () => Promise<void> }} */ (await ctx.plugin(rowModule, { enabled: true }));
+  const fiber = ctx.use(rowModule, { enabled: true });
+  await fiber;
   const pending = checkForUpdate(manager);
   await fiber.dispose();
   release();

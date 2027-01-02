@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Context } from "@deepseek-ai/cordis";
 import { apply, SessionModesService, SessionModeRepairError } from "../lib/session-modes.js";
 import { isSessionRepairActive } from "../lib/session-mode-coordination.js";
 import { publishSessionModeSeam, sessionModeSeam } from "../lib/session-mode-seam.js";
@@ -181,11 +182,20 @@ test("apply provides the snapshot service and defers while an outgoing row holds
     const provided = {};
     /** @type {Array<(name: string, value: unknown) => void>} */
     const listeners = [];
+    const isolateKey = Symbol("sessionModes-isolate");
+    /** @type {Record<symbol, unknown>} */
+    const store = Object.create(null);
+    const syncStore = () => {
+      if (held === undefined) delete store[isolateKey];
+      else store[isolateKey] = { name: "sessionModes", value: held };
+    };
+    syncStore();
     /** @type {any} */
     const ctx = {
       get: () => undefined,
       provide: (/** @type {string} */ name, /** @type {unknown} */ value) => { provided[name] = value; },
-      reflect: { get: () => held },
+      [Context.services]: { store },
+      [Context.isolate]: { sessionModes: isolateKey },
       fiber: { state: 2 },
       logger: { warn: () => {}, debug: () => {} },
       on: (/** @type {string} */ _event, /** @type {(name: string, value: unknown) => void} */ listener) => {
@@ -201,6 +211,7 @@ test("apply provides the snapshot service and defers while an outgoing row holds
       provided,
       release: () => {
         held = undefined;
+        syncStore();
         for (const listener of [...listeners]) listener("sessionModes", undefined);
       },
       listenerCount: () => listeners.length,

@@ -154,7 +154,7 @@ async function mountSubprocess(config = {}) {
     hostCwd,
     ...config,
   });
-  await fiber.await();
+  await fiber;
   mounted.push(ctx);
   return { ctx, row: /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess")) };
 }
@@ -172,7 +172,7 @@ async function mountPicker(config = {}) {
     maxEntries: 2,
     ...config,
   });
-  await fiber.await();
+  await fiber;
   mounted.push(ctx);
   return { ctx, row: /** @type {WslDirectoryPicker} */ (ctx.get("directoryPicker")) };
 }

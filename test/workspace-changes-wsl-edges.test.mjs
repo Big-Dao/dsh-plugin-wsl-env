@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as row from "../lib/workspace-changes-wsl.js";
+import { Context } from "@deepseek-ai/cordis";
 
 const CONFIG = {
   timeoutMs: 3000, outputMaxBytes: 8 * 1024 * 1024, maxFiles: 500,
@@ -37,6 +38,8 @@ test("remote workspace edges: unavailable execHosts, bad marker, still-remote ch
   /** @type {any} */
   let service;
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
     effect() { return () => {}; },
     /** @param {string} name */

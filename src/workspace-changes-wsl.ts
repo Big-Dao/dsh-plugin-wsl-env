@@ -19,6 +19,7 @@ import { RemoteGitSnapshots, type RemoteGitSnapshot } from "./remote-git.js";
 import { RemoteChangeRecorder, type RemoteChangeEntry, type RemoteChangeRecord } from "./remote-changes.js";
 import { mapRemoteWorkspaceLocalPathSync } from "./remote-workspace-files.js";
 import { resolveRemoteWorkspaceStore } from "./remote-workspace-files.js";
+import { mountTakeover } from "./service-takeover.js";
 import { reportWorkspaceChangesDiagnostic } from "./environment-wsl-core.js";
 
 /** Upstream config plus the placeholder store whose sessions use remote recording. */
@@ -468,5 +469,10 @@ export function apply(ctx: Context, config: Config): void {
       });
     },
   };
-  ctx.provide("workspaceChanges", service);
+  // Same-name deferred registration on live bundle toggle: an outgoing provider
+  // (upstream `workspace-changes` re-enabled during disable) can still hold the
+  // name while this row mounts; the row stays ACTIVE and takes over on release.
+  mountTakeover(ctx, "workspaceChanges", () => {
+    ctx.provide("workspaceChanges", service);
+  });
 }

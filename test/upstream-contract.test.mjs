@@ -227,7 +227,7 @@ export async function* streamWholeText(): AsyncIterable<string> {
   mkdirSync(join(upstream, "vendor", "cordis", "src"), { recursive: true });
   writeFileSync(
     join(upstream, "vendor", "cordis", "src", "registry.ts"),
-    "export class Context {\n  plugin(plugin: Plugin, config?: any) { return undefined as never }\n}\n",
+    "export interface Context {\n  use<P extends Component>(plugin: P, config?: any) { return undefined as never }\n}\n",
   );
   for (const relative of Object.values(WORKSPACE_FILES_CONTRACT_SOURCES)) {
     mkdirSync(dirname(join(upstream, relative)), { recursive: true });
@@ -242,6 +242,7 @@ export async function* streamWholeText(): AsyncIterable<string> {
       "export class WorkspaceFilesService {",
       "  @Remote async read(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
       "  @Remote async readBytes(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
+      "  @Remote async writeBytes(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
       "  @Remote async stat(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
       "  @Remote({ mode: 'stream' }) async *changes(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",
       "  @Remote async list(workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation) {}",

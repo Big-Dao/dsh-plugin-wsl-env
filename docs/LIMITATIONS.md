@@ -728,7 +728,7 @@ directories proceed.
 
 ## Layer B remote workspaces
 
-- The pin is `0.4.1-alpha.1`. Layer B is the default for new WSL workspaces and
+- The pin is `0.4.1-alpha.2`. Layer B is the default for new WSL workspaces and
   the target of the one-shot Layer A workspace migration; it still requires
   enabling the official `@deepseek-ai/dsh-client-ui-exec-host` bundle, which
   provides the `exec-host` registry and the `exec-host-policy` routing; the

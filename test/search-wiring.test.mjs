@@ -111,8 +111,8 @@ async function mount(config = {}) {
   // "the probe ran once" assertion would silently read zero.
   resetDenyReadsCache();
   const ctx = new Context();
-  const fiber = ctx.plugin(WslSubprocessRuntime, { ...config });
-  await fiber.await();
+  const fiber = ctx.use(WslSubprocessRuntime, { ...config });
+  await fiber;
   mounted.push(ctx);
   const row = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
   row.denyReadsProbe = (/** @type {string[]} */ argv) => {

@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as row from "../lib/workspace-changes-wsl.js";
+import { Context } from "@deepseek-ai/cordis";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,8 @@ test("workspace-changes-wsl captures the upstream service and registers one merg
   /** @type {Array<[string, unknown]>} */
   const provided = [];
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ callback) {
       (listeners[name] ??= []).push(callback);
       return () => {};
@@ -100,6 +103,8 @@ test("remote workspace turn events produce a summary and file diff", async () =>
   /** @type {any} */
   let service;
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
     effect() { return () => {}; },
     get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },
@@ -209,6 +214,8 @@ test("pre-start workspace-root/change into a worktree subpath snapshots the work
   /** @type {Record<string, Function[]>} */
   const listeners = {};
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
     effect() { return () => {}; },
     get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },
@@ -295,6 +302,8 @@ test("workspace-changes-wsl sweeps orphan scratches once per host while keeping 
   /** @type {Record<string, Function[]>} */
   const listeners = {};
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ callback) { (listeners[name] ??= []).push(callback); return () => {}; },
     effect() { return () => {}; },
     get(/** @type {string} */ name) { return name === "execHosts" ? registry : undefined; },

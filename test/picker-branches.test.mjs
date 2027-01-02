@@ -31,7 +31,7 @@ async function mountPicker(overrides = {}) {
     distroCacheMs: 0,
     ...overrides,
   });
-  await fiber.await();
+  await fiber;
   return { ctx, row: /** @type {WslDirectoryPicker} */ (ctx.get("directoryPicker")) };
 }
 

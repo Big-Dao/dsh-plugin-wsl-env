@@ -23,7 +23,7 @@ async function mountPicker() {
     maxEntries: 10,
     distroCacheMs: 0,
   });
-  await fiber.await();
+  await fiber;
   return { ctx, row: /** @type {WslDirectoryPicker} */ (ctx.get("directoryPicker")) };
 }
 

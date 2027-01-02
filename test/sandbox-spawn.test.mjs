@@ -60,8 +60,8 @@ async function mount(script = {}) {
   const calls = [];
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: UNC }) });
-  const fiber = ctx.plugin(WslSubprocessRuntime, {});
-  await fiber.await();
+  const fiber = ctx.use(WslSubprocessRuntime, {});
+  await fiber;
   const runtime = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
   runtime.sandboxInternals = {
     agentFor: () => ({
@@ -172,8 +172,8 @@ check("a separate control channel is refused by name", async () => {
 check("an explicit subprocess distro pin refuses a routed sandbox spawn for another distro", async () => {
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: UNC }) });
-  const fiber = ctx.plugin(WslSubprocessRuntime, { distro: "debian" });
-  await fiber.await();
+  const fiber = ctx.use(WslSubprocessRuntime, { distro: "debian" });
+  await fiber;
   const pinned = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
   try {
     assert.throws(
@@ -194,8 +194,8 @@ check("an explicit subprocess distro: default pin refuses a routed sandbox spawn
   chmodSync(fakeWsl, 0o755);
   const ctx = new Context();
   ctx.provide("sandboxPolicy", { defaultMode: "workspace-write", resolve: () => ({ mode: "workspace-write", workspaceRoot: UNC }) });
-  const fiber = ctx.plugin(WslSubprocessRuntime, { distro: "default", wslPath: fakeWsl });
-  await fiber.await();
+  const fiber = ctx.use(WslSubprocessRuntime, { distro: "default", wslPath: fakeWsl });
+  await fiber;
   const pinned = /** @type {WslSubprocessRuntime} */ (ctx.get("subprocess"));
   try {
     assert.throws(

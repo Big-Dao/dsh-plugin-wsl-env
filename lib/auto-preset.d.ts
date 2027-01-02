@@ -172,7 +172,7 @@ type AutoPresetContext = Context & {
     };
     on: (event: "agent/created", listener: (payload: {
         agent?: CreatedAgentView;
-    } | undefined) => void) => () => boolean;
+    } | undefined) => void) => () => void;
     sessionController?: {
         agents?: SessionAgentFacade;
     };

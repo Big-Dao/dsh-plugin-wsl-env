@@ -74,18 +74,18 @@ Prerequisites and optional enhancements:
 | Prerequisite | Notes |
 |---|---|
 | Windows 10/11 + WSL 2 + ≥1 distro | `wsl.exe -l -v` shows `VERSION 2`; otherwise run `wsl.exe --install` |
-| DSH `>= 0.4.1-alpha.1` | Plugin prerelease `0.48.0-alpha.3` (`@next`) targets DSH `>= 0.4.1-alpha.1` (checked 2026-12-31); `next` and `latest` on `@deepseek-ai/dsh` are still `0.4.0-rc.2` (use `@deepseek-ai/dsh@alpha` for `0.4.1-alpha.1`). Users on DSH `0.4.0-rc.1–rc.2` must install `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (see the compatibility table below) |
+| DSH `>= 0.4.1-alpha.2` | Plugin prerelease `0.48.0-alpha.4` (`@next`) targets DSH `>= 0.4.1-alpha.2` (checked 2027-01-02); `next` and `latest` on `@deepseek-ai/dsh` are still `0.4.0-rc.2` (use `@deepseek-ai/dsh@alpha` for `0.4.1-alpha.2`). Users on DSH `0.4.0-rc.1–rc.2` must install `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (see the compatibility table below) |
 | Optional: systemd + Linger (persistent dev servers) | With the shipped `sessionSandbox: auto`, missing systemd/Linger falls back to per-command `bubblewrap` isolation; to keep background processes alive across commands, set `[boot] systemd=true` in `/etc/wsl.conf`, run `wsl --shutdown`, and run `loginctl enable-linger "$USER"` once |
 | Optional: `inotify-tools` (live file watching) | Not required; falls back to polling when absent |
 
-### DSH version ↔ plugin version (2026-12-31)
+### DSH version ↔ plugin version (2027-01-02)
 
 | DSH version | Plugin version / npm dist-tag | Install note |
 |---|---|---|
-| `>= 0.4.1-alpha.1` | `0.48.0-alpha.3` (`@next`) | `dsh-plugin-wsl-env@next`; requires `@deepseek-ai/dsh@alpha` (or matching Desktop build) |
+| `>= 0.4.1-alpha.2` | `0.48.0-alpha.4` (`@next`) | `dsh-plugin-wsl-env@next`; requires `@deepseek-ai/dsh@alpha` (or matching Desktop build) |
 | `0.4.0-rc.1` – `0.4.0-rc.2` | `0.47.0` (`@latest` / `@dsh-0.4.0`) | `dsh-plugin-wsl-env@0.47.0` or `@dsh-0.4.0` (Discover market auto-picks the highest compatible version) |
 
-Downgrading from `0.48.0-alpha.3` to `0.47.0` requires uninstalling first or reinstalling with an explicit version.
+Downgrading from `0.48.0-alpha.4` (or an earlier `0.48.0` prerelease) to `0.47.0` requires uninstalling first or reinstalling with an explicit version.
 
 `0.48.0` stays on `@next` while DSH `0.4.1` is prerelease; `0.47.0` remains on `@latest` / `@dsh-0.4.0` for DSH `0.4.0-rc.1–rc.2`, and the stable `0.48.0` moves to `latest` only when DSH `0.4.1` reaches rc/stable.
 
@@ -159,7 +159,7 @@ app level (per process, coordinate-routed)
 ├─ sandbox-wsl: confines host-plane Git/worktree calls inside the distro
 ├─ auto-preset: binds wsl preset when a session opens a distro folder
 ├─ session-modes: classifies sessions/workspaces and repairs invalid modes on open
-└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.1-alpha.1): confined ctx.execHosts handles
+└─ environment-wsl / environment-wsl-config (optional, DSH >= 0.4.1-alpha.2): confined ctx.execHosts handles
 
 wsl preset (per session)
 ├─ wsl-shell: login shell execution

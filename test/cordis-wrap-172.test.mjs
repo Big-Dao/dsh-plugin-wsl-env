@@ -169,7 +169,7 @@ test("preset-meta restores prototype methods on a real Cordis 4 Service proxy af
   t.after(() => { resetMessagesLocaleForTests(); });
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(PresetRegistryService).await();
+  await ctx.use(PresetRegistryService);
 
   const service = /** @type {PresetRegistryService} */ (ctx.get("agentPresets"));
   const raw = rawOf(service);
@@ -183,10 +183,10 @@ test("preset-meta restores prototype methods on a real Cordis 4 Service proxy af
   const metaV2 = await importFreshModule("../lib/preset-meta.js");
   assert.notEqual(metaV1, metaV2, "two independent module instances (separate WeakMaps in the old code)");
 
-  const fiberV1 = ctx.plugin(metaV1);
-  await fiberV1.await();
-  const fiberV2 = ctx.plugin(metaV2);
-  await fiberV2.await();
+  const fiberV1 = ctx.use(metaV1);
+  await fiberV1;
+  const fiberV2 = ctx.use(metaV2);
+  await fiberV2;
 
   assert.equal((await service.list()).find((row) => row.id === "wsl")?.name, "WSL environment (legacy)");
   const topWrapper = raw.list;
@@ -215,7 +215,7 @@ test("preset-meta restores LIFO order and direct proxy wrapping on a real Cordis
   t.after(() => { resetMessagesLocaleForTests(); });
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(PresetRegistryService).await();
+  await ctx.use(PresetRegistryService);
 
   const service = /** @type {PresetRegistryService} */ (ctx.get("agentPresets"));
   const raw = rawOf(service);
@@ -307,7 +307,7 @@ test("confined-handle refcounts survive overlapping HMR rows where old code wipe
 test("environment-watch refcounts are shared across module instances and Cordis scope proxies", async (t) => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(ExecHostRegistry).await();
+  await ctx.use(ExecHostRegistry);
   const rootExecHosts = /** @type {import("@deepseek-ai/dsh-exec-host").default} */ (ctx.get("execHosts"));
   const childCtx = ctx.extend({});
   const childProxy = /** @type {import("@deepseek-ai/dsh-exec-host").default} */ (childCtx.get("execHosts"));
@@ -391,25 +391,25 @@ test("auto-preset createSession wrapper restores prototype on nested Cordis prox
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
 
-  await ctx.plugin(AgentPresetsService).await();
-  await ctx.plugin(AgentsListService).await();
+  await ctx.use(AgentPresetsService);
+  await ctx.use(AgentsListService);
   const facadeCtx = ctx.extend({});
   const facade = new AgentsFacadeService(facadeCtx);
   const rawFacade = rawOf(facade);
-  const scFiber = ctx.plugin({
+  const scFiber = ctx.use({
     inject: [],
     apply: (inner) => { new SessionControllerService(inner, facade); },
   });
-  await scFiber.await();
+  await scFiber;
 
   /** @type {typeof import("../lib/auto-preset.js")} */
   const autoV1 = await importFreshModule("../lib/auto-preset.js");
   /** @type {typeof import("../lib/auto-preset.js")} */
   const autoV2 = await importFreshModule("../lib/auto-preset.js");
-  const rowV1 = ctx.plugin(autoV1, { preset: "wsl" });
-  await rowV1.await();
-  const rowV2 = ctx.plugin(autoV2, { preset: "wsl" });
-  await rowV2.await();
+  const rowV1 = ctx.use(autoV1, { preset: "wsl" });
+  await rowV1;
+  const rowV2 = ctx.use(autoV2, { preset: "wsl" });
+  await rowV2;
 
   const proxiedAgents = /** @type {{ createSession: (req: { cwd: string, agentPreset?: string, reusable?: () => boolean }) => Promise<{ agentPreset?: string }> }} */ (
     ctx.get("sessionController").agents
@@ -471,9 +471,10 @@ test("auto-preset cross-module HMR never invokes a disposed older module's closu
         agents: { list: () => [] },
         on: () => () => true,
         // The row now provides the shared access-policy service. This minimal
-        // mock has no service store, so the takeover helper registers it
+        // mock's service store is empty, so the takeover helper registers it
         // immediately; `provide` is a no-op for the same reason.
-        reflect: { get: () => undefined },
+        [Context.services]: { store: Object.create(null) },
+        [Context.isolate]: {},
         provide: (/** @type {string} */ _name, /** @type {unknown} */ _value) => undefined,
         get agentPresets() {
           if (isOld) {
@@ -718,7 +719,7 @@ test("createWslConfigDiscovery stops reconciling further distros when dispose ha
 test("environment-wsl-config row aborts a slow fake wsl.exe discovery probe on scope dispose", async (t) => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(ExecHostRegistry).await();
+  await ctx.use(ExecHostRegistry);
 
   const dir = mkdtempSync(join(tmpdir(), "dsh-172-refresh-abort-"));
   t.after(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -733,8 +734,8 @@ test("environment-wsl-config row aborts a slow fake wsl.exe discovery probe on s
 
   const { apply, Config } = await import("../lib/environment-wsl-config.js");
   const plugin = { name: "environment-wsl-config", inject: ["execHosts"], apply, Config };
-  const fiber = ctx.plugin(plugin, { wslPath: fakeWsl, pollIntervalMs: 0 });
-  await fiber.await();
+  const fiber = ctx.use(plugin, { wslPath: fakeWsl, pollIntervalMs: 0 });
+  await fiber;
 
   let pid = 0;
   const pidDeadline = Date.now() + 3000;

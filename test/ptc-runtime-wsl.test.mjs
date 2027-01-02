@@ -444,8 +444,8 @@ test("two stacked rows keep the marker and the wrapper until the last one is dis
 function isolatedHarness(
   /** @type {Record<string, unknown>} */ policy,
   /** @type {Record<string, unknown>} */ seamOverrides = {},
-  /** Which mount primitive the fake context exposes: the source-built vendor Cordis ships only `plugin`. */
-  mountMethods = ["plugin"],
+  /** Which mount primitives the fake context exposes: Cordis 4.3.1-alpha.3 ships `use` with deprecated `plugin`. */
+  mountMethods = ["use"],
 ) {
   /** @type {Record<string, any>} */
   const provided = {};
@@ -538,18 +538,18 @@ test("the isolated distro runtime is built from the staged assets and bridges st
   assert.equal(h.ctx.emitted.length, 0, "events of other runtimes are not forwarded");
 });
 
-test("the distro runtime mounts through plugin(), falls back to use(), and refuses a context with neither", async () => {
-  // The source-built vendor Cordis exposes only plugin(); the published package adds use() as an alias.
-  const vendor = isolatedHarness({ wslPath: "wsl.exe" });
-  await vendor.rootRuntime.run({ cwd: UNC });
-  assert.equal(vendor.used[0]?.method, "plugin");
+test("the distro runtime mounts through use(), falls back to plugin(), and refuses a context with neither", async () => {
+  // Cordis 4.3.1-alpha.3 makes use() primary and keeps plugin() as a deprecated alias.
+  const current = isolatedHarness({ wslPath: "wsl.exe" }, {}, ["use", "plugin"]);
+  await current.rootRuntime.run({ cwd: UNC });
+  assert.equal(current.used[0]?.method, "use");
 
-  const published = isolatedHarness({ wslPath: "wsl.exe" }, {}, ["use"]);
-  await published.rootRuntime.run({ cwd: UNC });
-  assert.equal(published.used[0]?.method, "use");
+  const legacy = isolatedHarness({ wslPath: "wsl.exe" }, {}, ["plugin"]);
+  await legacy.rootRuntime.run({ cwd: UNC });
+  assert.equal(legacy.used[0]?.method, "plugin");
 
   const bare = isolatedHarness({ wslPath: "wsl.exe" }, {}, []);
-  await assert.rejects(bare.rootRuntime.run({ cwd: UNC }), /neither plugin\(\) nor use\(\)/u);
+  await assert.rejects(bare.rootRuntime.run({ cwd: UNC }), /neither use\(\) nor plugin\(\)/u);
 });
 
 test("a distro runtime that never registers is reported and its fiber disposed", async () => {

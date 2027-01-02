@@ -65,16 +65,16 @@ export async function apply(ctx, config) {
   const original = facade.createSession;
   let autoEntry;
   try {
-    const loader = /** @type {any} */ (ctx.get("loader", false));
+    const loader = /** @type {any} */ (ctx.get("loader"));
     autoEntry = [...(loader?.entries?.() ?? [])].find(
       (/** @type {any} */ row) => row?.options?.id === "auto-preset" || row?.options?.name === "dsh-plugin-wsl-env/auto-preset",
     );
   } catch {
     autoEntry = undefined;
   }
-  if (autoEntry?.fiber?.await !== undefined) {
+  if (typeof autoEntry?.fiber?.then === "function") {
     try {
-      await autoEntry.fiber.await();
+      await autoEntry.fiber;
     } catch {
       // A failed row is reported through the seam state below.
     }
@@ -89,7 +89,7 @@ export async function apply(ctx, config) {
   }
   let presets;
   try {
-    presets = /** @type {any} */ (ctx.get("agentPresets", false));
+    presets = /** @type {any} */ (ctx.get("agentPresets"));
   } catch {
     presets = undefined;
   }

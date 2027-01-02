@@ -438,7 +438,7 @@ environment daemon 缓存与托管 Node 目录在复用或写入前都会逐段�
 
 ## Layer B 远程工作区
 
-- 当前 pin 为 `0.4.1-alpha.1`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
+- 当前 pin 为 `0.4.1-alpha.2`。Layer B 是新建 WSL 工作区的默认模式，也是一次性
   Layer A 工作区迁移的目标；它仍需要启用官方
   `@deepseek-ai/dsh-client-ui-exec-host` bundle 来提供 `exec-host` 注册表与
   `exec-host-policy` 路由；插件只补充 WSL provider、占位路由，不再自带这些

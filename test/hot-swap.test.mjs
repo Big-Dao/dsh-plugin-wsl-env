@@ -40,6 +40,7 @@ import { LocalSubprocessRuntime } from "@deepseek-ai/dsh-subprocess-local";
 import fsRow, { WslRoutingFileSystem } from "../lib/fs-routing.js";
 import pickerRow, { WslDirectoryPicker } from "../lib/picker.js";
 import subprocessRow, { WslSubprocessRuntime } from "../lib/subprocess.js";
+import * as wsChangesRow from "../lib/workspace-changes-wsl.js";
 
 /** How long a simulated live consumer holds the provision while draining. */
 const HOLD_MS = 300;
@@ -96,10 +97,10 @@ const runCheck = async (name, fn) => {
  * @returns the mount fibers and the consumer.
  */
 async function shippedWithHolder(ctx) {
-  const shipped = ctx.plugin(LocalSubprocessRuntime);
-  await shipped.await();
-  const holder = ctx.plugin(Holder);
-  await holder.await();
+  const shipped = ctx.use(LocalSubprocessRuntime);
+  await shipped;
+  const holder = ctx.use(Holder);
+  await holder;
   assert.ok(ctx.get("subprocess") instanceof LocalSubprocessRuntime, "the harness starts on the shipped provider");
   return { shipped, holder };
 }
@@ -111,13 +112,13 @@ check("the mounted rows register immediately when the name is free", async () =>
     /** @param {Context} inner - the context the stub mounts in. */
     constructor(inner) { super(inner, "sandboxPolicy"); }
   }
-  await ctx.plugin(SandboxPolicyStub).await();
-  const subprocess = ctx.plugin(subprocessRow, {});
-  const fs = ctx.plugin(fsRow, {});
-  const picker = ctx.plugin(pickerRow, {});
-  await subprocess.await();
-  await fs.await();
-  await picker.await();
+  await ctx.use(SandboxPolicyStub);
+  const subprocess = ctx.use(subprocessRow, {});
+  const fs = ctx.use(fsRow, {});
+  const picker = ctx.use(pickerRow, {});
+  await subprocess;
+  await fs;
+  await picker;
   assert.ok(ctx.get("subprocess") instanceof WslSubprocessRuntime, "the cold path registers the subprocess provider");
   assert.ok(ctx.get("fs") instanceof WslRoutingFileSystem, "the cold path registers the fs provider");
   assert.ok(ctx.get("directoryPicker") instanceof WslDirectoryPicker, "the cold path registers the directoryPicker provider");
@@ -134,13 +135,14 @@ check("a replacement is rejected while the shipped provider drains", async () =>
   const { shipped, holder } = await shippedWithHolder(ctx);
   const disposing = shipped.dispose();
   await sleep(PRE_MOUNT_MS);
+  const subprocessIsolate = ctx[Context.isolate]["subprocess"];
   assert.ok(
-    ctx.reflect.get("subprocess", false) !== undefined,
+    subprocessIsolate !== undefined && ctx[Context.services].store[subprocessIsolate] !== undefined,
     "the shipped provision is still registered during the drain (the premise of the swap race)",
   );
-  const challenger = ctx.plugin(WslSubprocessRuntime, {});
+  const challenger = ctx.use(WslSubprocessRuntime, {});
   await assert.rejects(
-    () => challenger.await(),
+    Promise.resolve(challenger),
     /service "subprocess" has been registered at <LocalSubprocessRuntime>/,
     "the failed swap is the reported production error; update this expectation if the host queues it instead",
   );
@@ -153,11 +155,11 @@ check("a replacement registers once the provision is released", async () => {
   const ctx = new Context();
   const { shipped, holder } = await shippedWithHolder(ctx);
   await shipped.dispose();
-  const replacement = ctx.plugin(WslSubprocessRuntime, {});
-  await replacement.await();
+  const replacement = ctx.use(WslSubprocessRuntime, {});
+  await replacement;
   assert.ok(ctx.get("subprocess") instanceof WslSubprocessRuntime, "the plugin's provider serves the name after the drain");
-  const later = ctx.plugin(Holder);
-  await later.await();
+  const later = ctx.use(Holder);
+  await later;
   assert.ok(ctx.get("subprocess") instanceof WslSubprocessRuntime, "a later consumer binds to the replacement");
   await later.dispose();
   await replacement.dispose();
@@ -166,11 +168,11 @@ check("a replacement registers once the provision is released", async () => {
 
 check("an idle profile swaps without a drain", async () => {
   const ctx = new Context();
-  const shipped = ctx.plugin(LocalSubprocessRuntime);
-  await shipped.await();
+  const shipped = ctx.use(LocalSubprocessRuntime);
+  await shipped;
   await shipped.dispose();
-  const replacement = ctx.plugin(WslSubprocessRuntime, {});
-  await replacement.await();
+  const replacement = ctx.use(WslSubprocessRuntime, {});
+  await replacement;
   assert.ok(ctx.get("subprocess") instanceof WslSubprocessRuntime, "no consumer, no drain: the swap lands immediately");
   await replacement.dispose();
 });
@@ -178,8 +180,8 @@ check("an idle profile swaps without a drain", async () => {
 check("the mounted row defers across the drain instead of failing", async () => {
   const ctx = new Context();
   const { shipped, holder } = await shippedWithHolder(ctx);
-  const row = ctx.plugin(subprocessRow, {});
-  await row.await();
+  const row = ctx.use(subprocessRow, {});
+  await row;
   assert.ok(ctx.get("subprocess") instanceof LocalSubprocessRuntime, "before the drain the shipped provider keeps serving");
   await shipped.dispose();
   await sleep(PRE_MOUNT_MS);
@@ -196,25 +198,25 @@ check("the fs and directoryPicker rows defer the same way", async () => {
     /** @param {Context} inner - the context the stub mounts in. */
     constructor(inner) { super(inner, "sandboxPolicy"); }
   }
-  await ctx.plugin(SandboxPolicyStub).await();
+  await ctx.use(SandboxPolicyStub);
   /** @param {Context} inner - the context the occupier mounts in. */
   class FsOccupier extends Service {
     /** @param {Context} inner - the context the occupier mounts in. */
     constructor(inner) { super(inner, "fs"); }
   }
-  const fsOccupier = ctx.plugin(FsOccupier);
-  await fsOccupier.await();
+  const fsOccupier = ctx.use(FsOccupier);
+  await fsOccupier;
   /** @param {Context} inner - the context the occupier mounts in. */
   class PickerOccupier extends Service {
     /** @param {Context} inner - the context the occupier mounts in. */
     constructor(inner) { super(inner, "directoryPicker"); }
   }
-  const pickerOccupier = ctx.plugin(PickerOccupier);
-  await pickerOccupier.await();
-  const fsTakeover = ctx.plugin(fsRow, {});
-  const pickerTakeover = ctx.plugin(pickerRow, {});
-  await fsTakeover.await();
-  await pickerTakeover.await();
+  const pickerOccupier = ctx.use(PickerOccupier);
+  await pickerOccupier;
+  const fsTakeover = ctx.use(fsRow, {});
+  const pickerTakeover = ctx.use(pickerRow, {});
+  await fsTakeover;
+  await pickerTakeover;
   assert.ok(ctx.get("fs") instanceof Service && !(ctx.get("fs") instanceof WslRoutingFileSystem), "fs is still the outgoing provider");
   assert.ok(
     ctx.get("directoryPicker") instanceof Service && !(ctx.get("directoryPicker") instanceof WslDirectoryPicker),
@@ -227,6 +229,40 @@ check("the fs and directoryPicker rows defer the same way", async () => {
   assert.ok(ctx.get("directoryPicker") instanceof WslDirectoryPicker, "the directoryPicker row took over after the release");
   await fsTakeover.dispose();
   await pickerTakeover.dispose();
+});
+
+check("the workspaceChanges row defers while an occupier holds the service and mounts on release", async () => {
+  const ctx = new Context();
+  class WorkspaceChangesOccupier extends Service {
+    /** @param {Context} inner - the context the occupier mounts in. */
+    constructor(inner) { super(inner, "workspaceChanges"); }
+  }
+  try {
+    const occupier = ctx.use(WorkspaceChangesOccupier);
+    await occupier;
+    const outgoing = ctx.get("workspaceChanges");
+    assert.ok(outgoing instanceof Service, "premise: the outgoing provider holds workspaceChanges");
+    const row = ctx.use({
+      name: "workspace-changes-wsl-under-test",
+      /** @param {Context} scope - the row's context. */
+      apply: (scope) => { wsChangesRow.apply(scope, /** @type {any} */ ({
+        timeoutMs: 3000, outputMaxBytes: 8 * 1024 * 1024, maxFiles: 500,
+        maxFileBytes: 2 * 1024 * 1024, diffTimeoutMs: 100, remoteWorkspaceStore: "/nonexistent-store",
+      })); },
+    });
+    await row;
+    assert.equal(row.isReady, true, "the row stays ACTIVE even while the outgoing workspaceChanges is still registered");
+    assert.equal(typeof /** @type {{ summary?: unknown }} */ (ctx.get("workspaceChanges"))?.summary, "undefined", "before release the outgoing provider keeps serving");
+    await occupier.dispose();
+    await sleep(20);
+    const takenOver = ctx.get("workspaceChanges");
+    assert.notEqual(takenOver, undefined, "after release a workspaceChanges service is provided");
+    assert.equal(typeof /** @type {{ summary?: unknown }} */ (takenOver)?.summary, "function");
+    assert.equal(typeof /** @type {{ diff?: unknown }} */ (takenOver)?.diff, "function");
+    await row.dispose();
+  } finally {
+    await ctx.fiber.dispose();
+  }
 });
 
 let failed = 0;

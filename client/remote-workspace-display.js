@@ -618,7 +618,7 @@ export function installRemoteWorkspaceDisplay(ctx, options = {}) {
     }
     return out;
   };
-  for (const name of ["stat", "read", "readBytes", "list", "search"]) {
+  for (const name of ["stat", "read", "readBytes", "writeBytes", "list", "search"]) {
     const original = Reflect.get(rawFiles, name);
     if (typeof original !== "function") continue;
     /** @param {string} sessionId @param {unknown} target @param {...unknown} rest */

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as row from "../lib/workspace-changes-wsl.js";
+import { Context } from "@deepseek-ai/cordis";
 
 test("captured upstream handlers use get() for fs when the row declares no inject", async () => {
   /** @type {Record<string, Function[]>} */
@@ -9,6 +10,8 @@ test("captured upstream handlers use get() for fs when the row declares no injec
   const fsStub = { processPath: (/** @type {{ displayPath: string }} */ target) => target.displayPath };
   const subprocessStub = { async resolveExecutable() { throw new Error("no git in fixture"); } };
   const ctx = {
+    [Context.services]: { store: Object.create(null) },
+    [Context.isolate]: {},
     on(/** @type {string} */ name, /** @type {Function} */ fn) { (listeners[name] ??= []).push(fn); return () => {}; },
     effect() { return () => {}; },
     logger: { info() {}, warn() {}, error() {}, debug() {} },

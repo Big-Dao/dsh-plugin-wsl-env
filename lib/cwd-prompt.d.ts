@@ -155,9 +155,9 @@ type CwdPromptContext = {
     agents?: {
         list: () => CwdPromptAgent[];
     };
-    on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => boolean) & ((event: "system-prompt/assemble", listener: AssembleListener, options?: {
+    on: ((event: "agent/created", listener: (payload: unknown) => unknown) => () => void) & ((event: "system-prompt/assemble", listener: AssembleListener, options?: {
         prepend?: boolean;
-    }) => () => boolean);
+    }) => () => void);
     get?: (name: string) => unknown;
 };
 /**

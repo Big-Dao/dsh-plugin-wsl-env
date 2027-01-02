@@ -170,7 +170,7 @@ type PreflightContext = Context & {
     fs?: SkillReadFs;
     on: (event: "agent/created", listener: (payload: {
         agent?: PreflightAgent;
-    } | undefined) => void) => () => boolean;
+    } | undefined) => void) => () => void;
 };
 /** The three reads the skill-root check needs from the preset's filesystem. */
 interface SkillReadFs {

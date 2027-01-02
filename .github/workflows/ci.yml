@@ -34,8 +34,21 @@ env:
 # and inside the distro `probe:substrate`, `probe:watch`, `probe:agent`, `probe:exec`).
 # See docs/RELEASING.md, and the archived record §16.6 for what that gap once cost.
 jobs:
+  static:
+    name: static (lint, links, docs, build, types)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: '24'
+      - run: pnpm run test:static
   test:
-    name: unit (node ${{ matrix.node }}, ${{ matrix.os }})
+    name: unit (node ${{ matrix.node }}, ${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -51,6 +64,7 @@ jobs:
         # plugin on Node 20 would exercise a configuration no deployment reaches.
         os: [ubuntu-latest, windows-latest]
         node: ["22", "24"]
+        shard: [1, 2]
     steps:
       # The Windows legs run on GitHub-hosted `windows-latest`, which this public
       # repository gets at no cost, and this job holds only `contents: read` with no
@@ -67,7 +81,8 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
         with:
           node-version: ${{ matrix.node }}
-      - run: pnpm test
+      - name: Run unit test shard
+        run: node scripts/test-watchdog.mjs -- node --test --test-timeout=240000 --test-shard=${{ matrix.shard }}/2 "test/*.test.mjs"
       # Unit tests compare the WSL presets with a local snapshot; they stayed
       # green when both were refreshed from upstream master while the released
       # rc.4 app did not ship progress-updates. Check against the published
@@ -75,7 +90,7 @@ jobs:
       # snapshot and every mounted row's package are verified against the
       # artifact users actually run. One leg is enough; it needs the registry.
       - run: pnpm run check:preset-release
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == '24' && matrix.shard == 1 }}
 
   coverage:
     name: coverage (node 24)
@@ -150,6 +165,13 @@ jobs:
       # a transient third-party repo 403 must not redden the job before a test
       # runs. Retry apt, and if the hosted image already has the libraries let
       # a real Chromium launch be the fallback instead of failing on apt alone.
+      - name: Restore Playwright browser cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-linux-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-linux-${{ runner.os }}-
       - name: Install Chromium
         run: |
           pnpm exec playwright install chromium

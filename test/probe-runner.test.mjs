@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCopiedInteropChecks, runInteropChecks } from "./probe/interop-shell-probe.mjs";
-import { dismissOnboardingModals, formatSmokeReport, parseSmokeArgs, parseWebUrl } from "./probe/web-ui-smoke.mjs";
+import { clickThroughOnboarding, dismissBlockingPopoverOnIntercept, dismissOnboardingModals, formatSmokeReport, parseSmokeArgs, parseWebUrl } from "./probe/web-ui-smoke.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -812,4 +812,37 @@ test("dismissOnboardingModals leaves the Settings dialog open", async () => {
   const dismissed = await dismissOnboardingModals(/** @type {any} */ (mockPage), 1_000);
   assert.deepEqual(dismissed, []);
   assert.equal(clicks, 0);
+});
+
+test("dismissBlockingPopoverOnIntercept presses Escape only on pointer interception", async () => {
+  /** @type {string[]} */
+  const keys = [];
+  const mockPage = /** @type {any} */ ({
+    keyboard: { async press(/** @type {string} */ key) { keys.push(key); } },
+    async waitForTimeout() {},
+  });
+  assert.equal(await dismissBlockingPopoverOnIntercept(mockPage, new Error("Timeout 3000ms exceeded")), false);
+  assert.deepEqual(keys, [], "plain timeout never dismisses dialogs");
+  assert.equal(await dismissBlockingPopoverOnIntercept(mockPage, new Error("<button class=themeCube> from <div data-document-portal> subtree intercepts pointer events")), true);
+  assert.deepEqual(keys, ["Escape"]);
+});
+
+test("clickThroughOnboarding dismisses an intercepting popover and retries click", async () => {
+  let clicks = 0;
+  /** @type {string[]} */
+  const keys = [];
+  const mockPage = /** @type {any} */ ({
+    async evaluate() { return { rootInert: false, dialogs: [] }; },
+    keyboard: { async press(/** @type {string} */ k) { keys.push(k); } },
+    async waitForTimeout() {},
+  });
+  const locator = /** @type {any} */ ({
+    async click() {
+      clicks += 1;
+      if (clicks === 1) throw new Error("click: themeCube button intercepts pointer events");
+    },
+  });
+  await clickThroughOnboarding(mockPage, locator, 10_000);
+  assert.equal(clicks, 2, "retried click after dismissing popover");
+  assert.deepEqual(keys, ["Escape"], "pressed Escape once");
 });

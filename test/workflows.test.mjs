@@ -395,8 +395,21 @@ test("ci: static gate runs once in static job while unit shards run test:unit wi
   const job = ci.jobs.test;
   assert.deepEqual(job.strategy.matrix.shard, [1, 2]);
   const runs = runsOf(job).join("\n");
-  assert.match(runs, /--test-shard=/);
+  assert.match(runs, /node scripts\/test-shard\.mjs /);
   assert.ok(!runs.includes("pnpm test\n") && !runs.split("\n").some((l) => l.trim() === "pnpm test"), "unit jobs do not duplicate static chain");
   assert.ok(runs.includes("test:static") === false);
   assert.equal(st.needs, undefined, "static and unit run concurrently");
+});
+
+test("ci: native-package caches cargo-zigbuild binary with cargo install fallback", () => {
+  const ci = workflows.get("ci.yml");
+  const job = ci.jobs["native-package"];
+  assert.ok(job, "native-package job exists");
+  const steps = job.steps;
+  const cacheIdx = steps.findIndex((/** @type {any} */ s) => s.name === "Restore cargo-zigbuild binary cache");
+  const installIdx = steps.findIndex((/** @type {any} */ s) => s.name === "Install the pinned zigbuild");
+  assert.ok(cacheIdx >= 0 && installIdx > cacheIdx, "binary cache restore runs before install");
+  assert.equal(steps[cacheIdx].with.path, "~/.cargo/bin/cargo-zigbuild");
+  const run = String(steps[installIdx].run);
+  assert.ok(run.includes("cargo zigbuild --version") && run.includes("cargo install cargo-zigbuild --locked --version 0.24.1"), "skips compile on match, keeps cargo install fallback");
 });

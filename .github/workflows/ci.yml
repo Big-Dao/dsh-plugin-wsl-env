@@ -82,7 +82,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Run unit test shard
-        run: node scripts/test-watchdog.mjs -- node --test --test-timeout=240000 --test-shard=${{ matrix.shard }}/2 "test/*.test.mjs"
+        run: node scripts/test-shard.mjs ${{ matrix.shard }}/2
       # Unit tests compare the WSL presets with a local snapshot; they stayed
       # green when both were refreshed from upstream master while the released
       # rc.4 app did not ship progress-updates. Check against the published
@@ -261,13 +261,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-pip
+      - name: Restore cargo-zigbuild binary cache
+        id: zigbin-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-zigbuild
+          key: cargo-zigbuild-bin-0.24.1-${{ runner.os }}
       - name: Install the pinned zigbuild
         run: |
           export PATH="$HOME/.local/bin:$PATH"
           pip install --user ziglang==0.17.1
-          # Run outside the workspace so no repo-level Cargo config can interfere.
-          cd "$HOME"
-          cargo install cargo-zigbuild --locked --version 0.24.1
+          # Skip the ~40s Rust source compile when the pinned binary is cached.
+          if cargo zigbuild --version 2>/dev/null | grep -q '0.24.1'; then
+            echo "cargo-zigbuild 0.24.1 restored from cache"
+          else
+            # Run outside the workspace so no repo-level Cargo config can interfere.
+            (cd "$HOME" && cargo install cargo-zigbuild --locked --version 0.24.1)
+          fi
       # Both targets link through Zig, deliberately. The x86_64 target used to
       # link with the runner's own musl-gcc, and its bytes changed whenever the
       # runner image did; keeping the host cc out of the path is what makes

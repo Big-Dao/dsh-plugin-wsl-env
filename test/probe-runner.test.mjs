@@ -846,3 +846,46 @@ test("clickThroughOnboarding dismisses an intercepting popover and retries click
   assert.equal(clicks, 2, "retried click after dismissing popover");
   assert.deepEqual(keys, ["Escape"], "pressed Escape once");
 });
+
+test("dismissOnboardingModals recovers when a Close button is blocked by a menu popover", async () => {
+  let cleared = false;
+  let clicks = 0;
+  /** @type {string[]} */
+  const keys = [];
+  const mockPage = /** @type {any} */ ({
+    async evaluate() {
+      return cleared
+        ? { rootInert: false, dialogs: [] }
+        : { rootInert: true, dialogs: [{ index: 0, label: "Theme menu dialog", buttons: ["Close"] }] };
+    },
+    keyboard: { async press(/** @type {string} */ k) { keys.push(k); if (k === "Escape") cleared = true; } },
+    async waitForTimeout() {},
+    locator() {
+      return {
+        nth() {
+          return {
+            getByRole() {
+              return {
+                first() {
+                  return {
+                    async count() { return 1; },
+                    async isVisible() { return true; },
+                    async isDisabled() { return false; },
+                    async click() {
+                      clicks += 1;
+                      if (!cleared) throw new Error("timeout 3000ms exceeded: themeCube intercepts pointer events");
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  });
+  const out = await dismissOnboardingModals(mockPage, 10_000);
+  assert.deepEqual(keys, ["Escape"]);
+  assert.equal(clicks, 1);
+  assert.deepEqual(out, [], "dialog cleared by Escape rather than button push");
+});

@@ -200,6 +200,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
     if (!state.rootInert && nonPickerDialogs.length === 0) break;
 
     let clicked = false;
+    let dismissedPopup = false;
     const dialogLocator = page.locator('[role="dialog"]');
     for (const dialog of nonPickerDialogs) {
       const container = dialogLocator.nth(dialog.index);
@@ -210,8 +211,15 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
         const disabled = await button.isDisabled().catch(() => true);
         if (!visible || disabled) continue;
         const beforeSnapshot = JSON.stringify(state);
-        await button.click();
-        dismissed.push(`${dialog.label || "dialog"} -> ${pattern.source}`);
+        try {
+          await button.click({ timeout: 3_000 });
+          dismissed.push(`${dialog.label || "dialog"} -> ${pattern.source}`);
+        } catch (error) {
+          // A hover/popup portal (e.g. theme submenu) blocked this button; close
+          // the top layer via Escape and re-read modal state on the next pass.
+      await dismissBlockingPopoverOnIntercept(page, error);
+          break;
+        }
         clicked = true;
         const stepDeadline = Math.min(deadline, Date.now() + 2_000);
         while (Date.now() < stepDeadline) {
@@ -227,7 +235,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
       if (clicked) break;
     }
 
-    if (!clicked) break;
+    if (!clicked && !dismissedPopup) break;
   }
 
   return dismissed;
@@ -244,7 +252,11 @@ export async function clickThroughOnboarding(page, locator, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const remaining = Math.max(500, deadline - Date.now());
-    await dismissOnboardingModals(page, remaining);
+    try {
+      await dismissOnboardingModals(page, remaining);
+    } catch (error) {
+      await dismissBlockingPopoverOnIntercept(page, error);
+    }
     const clickBudget = Math.min(3_000, Math.max(500, deadline - Date.now()));
     try {
       await locator.click({ timeout: clickBudget });

@@ -279,8 +279,7 @@ release before the upload.
 CI runs the static chain (`lint:style`, `lint:links`, `lint:requirements`,
 `lint:docs`, `test:syntax`, `lint:build`, `lint:types`) once in a dedicated `static`
 job on `ubuntu-latest`, and runs `test:unit` in a matrix of Node 22 and 24 on
-`ubuntu-latest` and `windows-latest` with `--test-shard` split across two parallel
-shards per leg (separate VMs, so host-level state cannot collide); the `static`
+`ubuntu-latest` and `windows-latest` with two weight-balanced parallel shards per leg (packed by measured weights in `scripts/test-shard.mjs` into explicit file lists instead of Node's path-hash `--test-shard`, and each shard runs on its own VM); the `static`
 job and unit shards start together without `needs` ordering. CI also runs
 `pnpm run test:coverage` on Node 24, and `pnpm run test:browser` on one Ubuntu
 runner with a cached Chromium install. Local `pnpm test` (and `prepublishOnly`)

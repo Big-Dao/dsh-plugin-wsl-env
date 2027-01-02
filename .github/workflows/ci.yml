@@ -272,11 +272,11 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           pip install --user ziglang==0.17.1
           # Skip the ~40s Rust source compile when the pinned binary is cached.
-          if cargo zigbuild --version 2>/dev/null | grep -q '0.24.1'; then
+          if [ -x "$HOME/.cargo/bin/cargo-zigbuild" ] && "$HOME/.cargo/bin/cargo-zigbuild" --version 2>/dev/null | grep -q '0.24.1'; then
             echo "cargo-zigbuild 0.24.1 restored from cache"
           else
-            # Run outside the workspace so no repo-level Cargo config can interfere.
-            (cd "$HOME" && cargo install cargo-zigbuild --locked --version 0.24.1)
+            # --force allows overwriting a cached binary restored without cargo's .crates.toml record.
+            (cd "$HOME" && cargo install cargo-zigbuild --locked --version 0.24.1 --force)
           fi
       # Both targets link through Zig, deliberately. The x86_64 target used to
       # link with the runner's own musl-gcc, and its bytes changed whenever the

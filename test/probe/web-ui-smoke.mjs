@@ -200,6 +200,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
     if (!state.rootInert && nonPickerDialogs.length === 0) break;
 
     let clicked = false;
+    let dismissedPopup = false;
     const dialogLocator = page.locator('[role="dialog"]');
     for (const dialog of nonPickerDialogs) {
       const container = dialogLocator.nth(dialog.index);
@@ -210,8 +211,15 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
         const disabled = await button.isDisabled().catch(() => true);
         if (!visible || disabled) continue;
         const beforeSnapshot = JSON.stringify(state);
-        await button.click();
-        dismissed.push(`${dialog.label || "dialog"} -> ${pattern.source}`);
+        try {
+          await button.click({ timeout: 3_000 });
+          dismissed.push(`${dialog.label || "dialog"} -> ${pattern.source}`);
+        } catch (error) {
+          // A hover/popup portal (e.g. theme submenu) blocked this button; close
+          // the top layer via Escape and re-read modal state on the next pass.
+      await dismissBlockingPopoverOnIntercept(page, error);
+          break;
+        }
         clicked = true;
         const stepDeadline = Math.min(deadline, Date.now() + 2_000);
         while (Date.now() < stepDeadline) {
@@ -227,7 +235,7 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
       if (clicked) break;
     }
 
-    if (!clicked) break;
+    if (!clicked && !dismissedPopup) break;
   }
 
   return dismissed;
@@ -240,21 +248,44 @@ export async function dismissOnboardingModals(page, timeoutMs = 15_000) {
  * @param {import("playwright").Locator} locator - target control locator.
  * @param {number} timeoutMs - overall timeout budget in milliseconds.
  */
-async function clickThroughOnboarding(page, locator, timeoutMs) {
+export async function clickThroughOnboarding(page, locator, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const remaining = Math.max(500, deadline - Date.now());
-    await dismissOnboardingModals(page, remaining);
+    try {
+      await dismissOnboardingModals(page, remaining);
+    } catch (error) {
+      await dismissBlockingPopoverOnIntercept(page, error);
+    }
     const clickBudget = Math.min(3_000, Math.max(500, deadline - Date.now()));
     try {
       await locator.click({ timeout: clickBudget });
       return;
     } catch (error) {
+      await dismissBlockingPopoverOnIntercept(page, error);
       if (attempt === 5 || Date.now() >= deadline) throw error;
     }
   }
 }
 
+/**
+ * Close a leftover overlay menu popover when it intercepts pointer events.
+ *
+ * An account/theme menu portal (data-document-portal, not role=dialog) can
+ * stay mounted over Settings after navigation and block every click retry.
+ * Escape closes the topmost popup layer; only interception errors trigger
+ * it so plain timeouts never dismiss a dialog the probe wants open.
+ * @param {import("playwright").Page} page - Playwright page instance.
+ * @param {unknown} error - error thrown by locator.click().
+ * @returns {Promise<boolean>} true when Escape was pressed.
+ */
+export async function dismissBlockingPopoverOnIntercept(page, error) {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (!msg.includes("intercepts pointer events")) return false;
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(150).catch(() => {});
+  return true;
+}
 /**
  * Capture why an official add-folder connection failed: the alerts, the open
  * dialogs' titles, and the connection dialog's log region, whose last lines
@@ -371,47 +402,63 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
     await page.locator('[role="dialog"]').first().waitFor({ state: "visible", timeout: 1_500 }).catch(() => {});
     await dismissOnboardingModals(page, timeoutMs);
 
-    try {
-      const settingsDialog = page.locator('[data-shortcut-modal="settings"]').first();
-      if (!(await settingsDialog.isVisible().catch(() => false))) {
-        const accountMenuBtn = page.getByRole("button", { name: ACCOUNT_MENU_BUTTON }).first();
-        const directSettingsBtn = page.getByRole("button", { name: SETTINGS_TRIGGER_BUTTON }).first();
-        await Promise.race([
-          accountMenuBtn.waitFor({ state: "visible", timeout: timeoutMs }),
-          directSettingsBtn.waitFor({ state: "visible", timeout: timeoutMs }),
-        ]).catch(() => {});
-        if (await accountMenuBtn.isVisible().catch(() => false)) {
-          await clickThroughOnboarding(page, accountMenuBtn, timeoutMs);
-          const settingsMenuItem = page.getByRole("menuitem", { name: SETTINGS_TRIGGER_BUTTON }).first();
-          await settingsMenuItem.waitFor({ state: "visible", timeout: timeoutMs });
-          await clickThroughOnboarding(page, settingsMenuItem, timeoutMs);
-        } else {
-          await directSettingsBtn.waitFor({ state: "visible", timeout: timeoutMs });
-          await clickThroughOnboarding(page, directSettingsBtn, timeoutMs);
+    const settingsDialog = page.locator('[data-shortcut-modal="settings"]').first();
+    /**
+     * Open Settings when not already open; re-openable after Escape cleanup.
+     */
+    const ensureSettingsOpen = async () => {
+      if (await settingsDialog.isVisible().catch(() => false)) return;
+      const openBudget = Math.min(timeoutMs, 25_000);
+      const accountMenuBtn = page.getByRole("button", { name: ACCOUNT_MENU_BUTTON }).first();
+      const directSettingsBtn = page.getByRole("button", { name: SETTINGS_TRIGGER_BUTTON }).first();
+      await Promise.race([
+        accountMenuBtn.waitFor({ state: "visible", timeout: openBudget }),
+        directSettingsBtn.waitFor({ state: "visible", timeout: openBudget }),
+      ]).catch(() => {});
+      if (await accountMenuBtn.isVisible().catch(() => false)) {
+        await clickThroughOnboarding(page, accountMenuBtn, openBudget);
+        const settingsMenuItem = page.getByRole("menuitem", { name: SETTINGS_TRIGGER_BUTTON }).first();
+        await settingsMenuItem.waitFor({ state: "visible", timeout: openBudget });
+        await clickThroughOnboarding(page, settingsMenuItem, openBudget);
+      } else {
+        await directSettingsBtn.waitFor({ state: "visible", timeout: openBudget });
+        await clickThroughOnboarding(page, directSettingsBtn, openBudget);
+      }
+      await settingsDialog.waitFor({ state: "visible", timeout: openBudget });
+    };
+
+    let panelEntryError;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await ensureSettingsOpen();
+        const attemptBudget = Math.min(timeoutMs, 25_000);
+        const panelBtn = settingsDialog.getByRole("button", { name: WSL_PANEL_LABEL }).first();
+        await panelBtn.waitFor({ state: "visible", timeout: attemptBudget });
+        await clickThroughOnboarding(page, panelBtn, attemptBudget);
+        await settingsDialog.getByRole("button", { name: /^(Quick check|快速检查)$/u })
+          .or(settingsDialog.getByText(/^(Plugin version|插件版本)$/u))
+          .first()
+          .waitFor({ state: "visible", timeout: attemptBudget });
+        const brokenAlert = settingsDialog.locator('[role="alert"]').filter({
+          hasText: /sidebar\.workspaces\.directoryFlow|factory:directory\.browser\.web/u,
+        });
+        if ((await brokenAlert.count()) > 0) {
+          throw new Error("panel rendered pickerBroken alert: " + (await brokenAlert.first().innerText()));
         }
-        await settingsDialog.waitFor({ state: "visible", timeout: timeoutMs });
+        results.push({ name: "panel-entry", ok: true, detail: "Settings → WSL Environment page opens with healthy picker wiring" });
+        panelEntryError = undefined;
+        break;
+      } catch (error) {
+        panelEntryError = error;
       }
-      const panelBtn = settingsDialog.getByRole("button", { name: WSL_PANEL_LABEL }).first();
-      await panelBtn.waitFor({ state: "visible", timeout: timeoutMs });
-      await clickThroughOnboarding(page, panelBtn, timeoutMs);
-      await settingsDialog.getByRole("button", { name: /^(Quick check|快速检查)$/u })
-        .or(settingsDialog.getByText(/^(Plugin version|插件版本)$/u))
-        .first()
-        .waitFor({ state: "visible", timeout: timeoutMs });
-      const brokenAlert = settingsDialog.locator('[role="alert"]').filter({
-        hasText: /sidebar\.workspaces\.directoryFlow|factory:directory\.browser\.web/u,
-      });
-      if ((await brokenAlert.count()) > 0) {
-        throw new Error(`panel rendered pickerBroken alert: ${await brokenAlert.first().innerText()}`);
-      }
-      results.push({ name: "panel-entry", ok: true, detail: "Settings → WSL Environment page opens with healthy picker wiring" });
-    } catch (error) {
-      results.push({ name: "panel-entry", ok: false, detail: messageOf(error) });
+    }
+    if (panelEntryError !== undefined) {
+      results.push({ name: "panel-entry", ok: false, detail: messageOf(panelEntryError) });
     }
 
     try {
       const quickBtn = page.getByRole("button", { name: /^(Quick check|快速检查)$/u }).first();
-      await quickBtn.waitFor({ state: "visible", timeout: timeoutMs });
+      await quickBtn.waitFor({ state: "visible", timeout: Math.min(timeoutMs, 20_000) });
       await clickThroughOnboarding(page, quickBtn, timeoutMs);
       const verdictOrSummary = page.getByText(/^(Ready|就绪|Blocked|受阻|Warnings|有警告|Cannot check|无法检查|Check failed|检查失败)|Last check:|上次检查/u).first();
       await verdictOrSummary.waitFor({ state: "visible", timeout: timeoutMs });
@@ -446,7 +493,7 @@ export async function runWebUiSmoke({ url, distro = "", timeoutMs = 30_000, remo
 
     try {
       const policyTitle = page.getByText(/^(Sandbox & toolchain cache policy|沙箱与工具链缓存策略)$/u).first();
-      await policyTitle.waitFor({ state: "visible", timeout: timeoutMs });
+      await policyTitle.waitFor({ state: "visible", timeout: Math.min(timeoutMs, 20_000) });
       const postureBtn = page.getByRole("button", {
         name: /^(Standard \(default\)|标准（默认）)$/u,
       }).first();

@@ -23,6 +23,7 @@ import { spawn } from "node:child_process";
 import { ensureNativeBackend, nativeBackendFailure, NATIVE_AGENT_ENV } from "../../lib/native-agent.js";
 import { WslAgent, pinnedWindowsEnv } from "../../lib/agent.js";
 import { SessionRuntimes, setSessionNativeAgent } from "../../lib/session-runtime.js";
+import { prepareNativeWithRetry } from "./native-prepare-retry.mjs";
 
 const wslPath = process.env.DSH_WSL_PROBE_WSL ?? "wsl.exe";
 const distro = process.env.DSH_WSL_PROBE_DISTRO ?? process.env.WSL_DISTRO_NAME ?? "ubuntu";
@@ -62,7 +63,7 @@ const direct = (argv) => new Promise((resolve) => {
   child.on("exit", (code) => resolve({ code: code ?? -1, out }));
 });
 
-const prepared = await ensureNativeBackend({ wslPath, distro, source });
+const { prepared, attempts: prepareAttempts } = /** @type {{ prepared: { path: string, digest: string } | undefined, attempts: number }} */ (await prepareNativeWithRetry(() => ensureNativeBackend({ wslPath, distro, source })));
 if (prepared === undefined) {
   const reason = nativeBackendFailure(distro, wslPath, source);
   console.error(`native backend unavailable${reason ? `: ${reason}` : ""}`);
@@ -83,7 +84,7 @@ try {
   assert.equal(magic.stdout.toString("latin1"), "\x7fELF");
   const cachedSha = await agent.exec({ cwd: "/", argv: ["sh", "-c", `sha256sum '${prepared.path}' | cut -d' ' -f1`], timeoutMs: 5000 });
   assert.equal(cachedSha.stdout.toString().trim(), prepared.digest, "the cache holds the prepared bytes");
-  ok("the cached binary is an ELF with the prepared sha256", `${prepared.digest.slice(0, 12)}…`);
+  ok("the cached binary is an ELF with the prepared sha256", prepareAttempts > 1 ? `${prepared.digest.slice(0, 12)}… (prepared on attempt ${prepareAttempts})` : `${prepared.digest.slice(0, 12)}…`);
 
   const pid1 = await agent.exec({ cwd: "/", argv: ["sh", "-c", "ps -p 1 -o comm="], timeoutMs: 5000 });
   const cgroup = await agent.exec({ cwd: "/", argv: ["sh", "-c", "cat /proc/self/cgroup"], timeoutMs: 5000 });

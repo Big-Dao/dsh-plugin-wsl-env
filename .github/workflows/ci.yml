@@ -82,7 +82,6 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Run unit test shard
-        shell: bash
         run: node scripts/test-watchdog.mjs -- node --test --test-timeout=240000 --test-shard=${{ matrix.shard }}/2 "test/*.test.mjs"
       # Unit tests compare the WSL presets with a local snapshot; they stayed
       # green when both were refreshed from upstream master while the released

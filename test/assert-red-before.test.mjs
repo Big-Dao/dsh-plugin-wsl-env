@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { firstFailure, isCandidate, isFixSubject } from "../scripts/assert-red-before.mjs";
+import { changesRuntimeWithTests, firstFailure, isCandidate, isFixSubject } from "../scripts/assert-red-before.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts", "assert-red-before.mjs");
@@ -125,6 +125,15 @@ test("subject classification follows the fix prefix only", () => {
   assert.equal(isFixSubject("test: x"), false);
   assert.equal(isFixSubject("refix: x"), false);
   assert.equal(isFixSubject("fix x"), false);
+});
+
+test("runtime-with-tests classification catches src plus test updates without flagging test-only or src-only edits", () => {
+  assert.equal(changesRuntimeWithTests(["src/workspace-changes-wsl.ts", "test/hot-swap.test.mjs"]), true);
+  assert.equal(changesRuntimeWithTests(["src/a.ts", "test/fixtures/data.json"]), false);
+  assert.equal(changesRuntimeWithTests(["src/a.ts", "test/only.test.mjs", "docs/readme.md"]), true);
+  assert.equal(changesRuntimeWithTests(["src/a.ts"]), false);
+  assert.equal(changesRuntimeWithTests(["test/only.test.mjs"]), false);
+  assert.equal(changesRuntimeWithTests([]), false);
 });
 
 test("only top-level tests and the standalone checks are candidates", () => {
@@ -274,6 +283,74 @@ test("deleted and renamed test/ files do not break overlay or candidate selectio
     assert.equal(deleteOnlyReport.verdict, "FAIL");
     assert.deepEqual(deleteOnlyReport.overlay, []);
     assert.deepEqual(deleteOnlyReport.results, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Release subjects that change src/ and candidate tests are judged, not skipped by title", () => {
+  const dir = mkdtempSync(join(tmpdir(), "red-before-release-"));
+  try {
+    /** @param {string[]} args */
+    const git = (args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    /** @param {string} path @param {string} text */
+    const write = (path, text) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    };
+    /** @param {string} subject */
+    const commit = (subject) => {
+      git(["add", "-A"]);
+      git(["commit", "-q", "-m", subject]);
+      return git(["rev-parse", "HEAD"]);
+    };
+    git(["init", "-q"]);
+    write("package.json", '{"type":"module","name":"fixture"}\n');
+    write("src/calc.mjs", "export const add = (a, b) => a - b;\n");
+    write("test/base.test.mjs", 'import test from "node:test";\ntest("base", () => {});\n');
+    const base = commit("Add buggy runtime");
+
+    // 1. Release commit bundling a real fix with its catcher test -> judged and PASS.
+    write("src/calc.mjs", "export const add = (a, b) => a + b;\n");
+    write("test/release-catch.test.mjs", 'import test from "node:test";\nimport assert from "node:assert/strict";\ntest("add", async () => { const { add } = await import(["..", "src", "calc.mjs"].join("/")); assert.equal(add(2, 3), 5); });\n');
+    const relFix = commit("Release 9.9.9: bundle fix into release commit");
+    const caught = run(dir, ["--range", `${base}..${relFix}`, "--format", "json"]);
+    assert.equal(caught.status, 0, caught.stderr + caught.stdout);
+    const caughtReport = oneReport(caught.stdout);
+    assert.equal(caughtReport.subjectIsFix, true);
+    assert.equal(caughtReport.verdict, "PASS");
+    assert.equal(caughtReport.results[0]?.verdict, "CATCHER");
+
+    // 2. Range scope on a branch whose only commit is a Release with src + test changes.
+    const ranged = run(dir, ["--range", `${base}..${relFix}`, "--scope", "range", "--format", "json"]);
+    assert.equal(ranged.status, 0, ranged.stderr + ranged.stdout);
+    assert.equal(oneReport(ranged.stdout).subjectIsFix, true);
+    assert.equal(oneReport(ranged.stdout).verdict, "PASS");
+
+    // 3. Release commit bundling src/ edits with a fake test that is green on both sides -> FAIL.
+    write("src/calc.mjs", "// touched\nexport const add = (a, b) => a + b;\n");
+    write("test/release-fake.test.mjs", 'import test from "node:test";\ntest("always green", () => {});\n');
+    const relFake = commit("Release 9.9.10: ship change with non-catching test");
+    const fake = run(dir, ["--range", `${relFix}..${relFake}`, "--format", "json"]);
+    assert.equal(fake.status, 1, fake.stderr + fake.stdout);
+    const fakeReport = oneReport(fake.stdout);
+    assert.equal(fakeReport.subjectIsFix, true);
+    assert.equal(fakeReport.verdict, "FAIL");
+    assert.equal(fakeReport.catchers, 0);
+
+    // 4. Pure src/ change without touching candidate tests -> SKIPPED (no refactor false positive).
+    write("src/calc.mjs", "export const add = (left, right) => left + right;\n");
+    const refactor = commit("refactor: rename parameters only");
+    const refOut = run(dir, ["--range", `${relFake}..${refactor}`, "--format", "json"]);
+    assert.equal(refOut.status, 0, refOut.stderr);
+    assert.equal(oneReport(refOut.stdout).verdict, "SKIPPED");
+
+    // 5. Pure test-only change -> still SKIPPED.
+    write("test/extra.test.mjs", 'import test from "node:test";\ntest("extra", () => {});\n');
+    const testOnly = commit("Add another test file");
+    const tOut = run(dir, ["--range", `${refactor}..${testOnly}`, "--format", "json"]);
+    assert.equal(tOut.status, 0, tOut.stderr);
+    assert.equal(oneReport(tOut.stdout).verdict, "SKIPPED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

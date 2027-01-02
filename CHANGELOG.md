@@ -33,6 +33,26 @@ archive for its decade. From 0.48.0-alpha.2 on (Unreleased included) every secti
 
 ## [Unreleased]
 
+### 中文
+
+#### 变更
+
+- **新增插件接管与停用→启用的分层单元/Loader 守护（随每次 pnpm test 自动运行）。** 新增 test/bundle-toggle.test.mjs：由 cordis.patch.yml 中字面 disabled: true 行集合绑定接管测试矩阵（新增被禁用的上游服务而漏测接管立即失败），在真实 Cordis Context（重名 provide 抛错）上验证全部 6 个替代服务的延迟接管，并在真实 Loader/Include 上跑 32 行挂载→模拟拆层（上游 stub 回位）→启用循环并断言 requiredIds 全 ACTIVE。
+
+- **修复 main 上 Cloud Gate 因 hmr-gate.sh 默认 pin 过时而失败的问题。** hmr-gate.sh 默认 pin 此前停留在 0.31.0 → 0.32.0，早于 Cordis 4.3.1 所需的 Context.services.store 版 mountTakeover，在 0.4.1-alpha.2 的 HMR 升级中撞名失败（main 上 Cloud Gate run 53262868851 实测失败，而同 job 的 install.sh 与 session-sandbox.sh 均通过）。默认改为从 0.48.0-alpha.3（提交 21740488）升级到 0.48.0-alpha.4（提交 79cd7da7），并在 test/cloud-wsl-gate.test.mjs 增加版本递增、TO 接管实现与 engines.dsh 兼容性的静态防漂移检查。
+
+- **red-before 门禁不再能被非 fix: 提交标题绕过。** scripts/assert-red-before.mjs 除 fix: / fix(scope): 外，新增对同时改动 src/ 与候选测试文件的提交或区间强制判定（含 Release ... 标题）；仅改测试或仅改 src/ 未动候选测试的非 fix: 提交仍跳过。另在 MIGRATION 与 UPSTREAM-SERVICE-SWAP.md 中如实记录了 2027-01-02 实测的 setBundleEnabled 停用侧排空/撞名上游限制（为何不把真实停用腿设为阻塞 CI 门禁）。测试与 CONTRIBUTING 双语说明已同步。
+
+### English
+
+#### Changed
+
+- **Unit and Loader takeover guards on every pnpm test.** New test/bundle-toggle.test.mjs binds the takeover matrix to literal disabled: true rows in cordis.patch.yml, checks deferred takeover of all 6 replacements on real Cordis Context instances (where duplicate provide throws), and runs a 32-row mount, simulated layer-removal (upstream stubs on names), and re-enable cycle on real Loader/Include asserting every requiredIds row is ACTIVE.
+
+- **Fixed stale hmr-gate.sh default pins that broke Cloud Gate on main.** The defaults were still 0.31.0 to 0.32.0, before the Context.services.store mountTakeover needed on Cordis 4.3.1, so HMR update failed on duplicate service names (main Cloud Gate run 53262868851 failed there while install.sh and session-sandbox.sh passed). Defaults now upgrade 0.48.0-alpha.3 (217404886b6edf6e3b0e820be8e488ed6f4b2f11) to 0.48.0-alpha.4 (79cd7da7a9081469a52aeefe776908cb60fb5752), with static pin checks in test/cloud-wsl-gate.test.mjs.
+
+- **red-before can no longer be bypassed by non-fix subjects.** scripts/assert-red-before.mjs now also judges commits and ranges that change both src/ and candidate test files (including Release ... subjects), while test-only and src-only non-fix commits stay skipped. MIGRATION and UPSTREAM-SERVICE-SWAP.md also record the 2027-01-02 measured setBundleEnabled disable-side drain/collision limit explaining why live disable is not a blocking CI leg. Tests and bilingual CONTRIBUTING docs are updated.
+
 ## [0.48.0-alpha.4] - 2027-01-02
 
 ### 中文

@@ -21,13 +21,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/env.sh"
 
 NAME="${HMR_GATE_NAME:-dsh-plugin-wsl-env}"
-# Both pins must carry the current peer floor (>=0.4.1-alpha.2): the hosted
-# desktop is built from the matching upstream tag, and a plugin whose peer range
-# excludes it is refused at load. Refresh the pins when the floor moves.
-FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#4422fee40923c2dc0e1cdaa50c8afee9851aabc7}"
-TO_VERSION="${HMR_GATE_TO_VERSION:-0.32.0}"
+# Pin contract (checked by test/cloud-wsl-gate.test.mjs):
+# - FROM cold-boots with empty service slots on the hosted Desktop line;
+# - TO is mounted live by updateBundle and must use Context.services.store
+#   in mountTakeover (Cordis 4.3.1 removed reflect.get(name, false), so
+#   older TO pins miss unloading providers and fail duplicate provide);
+# - TO_VERSION is newer than FROM and matches package.json at TO_SPEC.
+FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#217404886b6edf6e3b0e820be8e488ed6f4b2f11}"
+TO_VERSION="${HMR_GATE_TO_VERSION:-0.48.0-alpha.4}"
 # An empty override selects the registry path for a registry-installed bundle.
-TO_SPEC="${HMR_GATE_TO_SPEC-github:Big-Dao/dsh-plugin-wsl-env#6e6dbba5bd5ef4c8c092e9a64bf6307177d94f55}"
+TO_SPEC="${HMR_GATE_TO_SPEC-github:Big-Dao/dsh-plugin-wsl-env#79cd7da7a9081469a52aeefe776908cb60fb5752}"
 
 [ -x "$APP/DeepSeek Harness.exe" ] || {
   echo "hmr-gate: no harness at $APP; set DSH_WSL_ENV_APP" >&2

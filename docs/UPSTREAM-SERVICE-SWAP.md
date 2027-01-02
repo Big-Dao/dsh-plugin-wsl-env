@@ -153,3 +153,28 @@ takeover, and for the ordering itself: a host that composed the disable to
 completion before starting the replacement would remove the need for the
 deferral entirely. [docs/LIMITATIONS.md](LIMITATIONS.md#enabling-the-plugin-on-a-running-profile)
 keeps the operator-facing summary.
+
+## Addendum 2027-01-02: the disable half on DSH 0.4.1-alpha.2
+
+Recorded 2027-01-02. The sections above cover the enable and update direction, where incoming replacement rows collide with outgoing shipped rows and our src/service-takeover.ts (mountTakeover) defers our own registration. The disable direction of pluginManager.setBundleEnabled(name, false) behaves differently on DSH 0.4.1-alpha.2 (Cordis 4.3.1-alpha.3, loader 1.3.1-alpha.3): removing our patch layer re-activates the upstream local rows (subprocess, sandbox, fs-sandbox), whose code is upstream's and calls ctx.provide immediately without deferral, while EntryGroup.update processes row insertions and removals in one Promise.all and Cordis's drain gate (Fiber._unload) keeps our old provision registered until all dependents release it.
+
+Measured evidence on 2027-01-02:
+
+1. Hosted Cloud Gate (run 53269067422, a temporary toggle probe step on windows-latest): a probe row mounted via --patch created one standard session to simulate a busy profile, then awaited setBundleEnabled. After 360 s the report held only the session-creation line and the step timed out. With session-held dependents attached to our WSL services, the drain gate prevents release and the disable call does not settle.
+
+2. Isolated Windows node.exe runs without a live session holding our services (same web bundle stack on official 0.4.1-alpha.2 runtime packages, fresh DSH_HOME, real pluginManager): setBundleEnabled(name, false) resolved in ~1.2-1.8 s with application=failed and error.code=operation-error. Verbatim diagnostic from the run:
+
+```text
+  dsh: warning: 3 entries did not activate
+  subprocess (@deepseek-ai/dsh-subprocess-local): Error: service "subprocess" has been registered at <WslSubprocessRow>
+  sandbox (@deepseek-ai/dsh-sandbox-local): Error: service "sandbox" has been registered at <WslSandboxProviderRow>
+  fs-sandbox (@deepseek-ai/dsh-fs-sandbox): Error: service "fs" has been registered at <WslRoutingRow>
+```
+
+In that same isolated run, after disable failed and left subprocess/fs/sandbox unregistered and dependent rows pending, immediately calling setBundleEnabled(name, true) returned application=applied in ~2.3-3.3 s, restored WslSubprocessRuntime, WslRoutingFileSystem, WslSandboxProvider, WslDirectoryPicker and workspaceChanges, and left only the six intentionally disabled upstream rows inactive.
+
+Consequences for testing and gates:
+
+- mountTakeover protects our incoming replacement rows during enable and HMR update, and that protection now covers all six replacement services (guarded by test/bundle-toggle.test.mjs).
+- It cannot protect the disable transition's outgoing side from upstream local rows racing our drain, nor make disable complete while active dependents hold our services. Making disable clean under live load requires upstream coordination (two-phase group updates or upstream provide-side deferral, per the options below).
+- Accordingly, PR CI does not gate on a blocking live setBundleEnabled disable leg. The unit/Loader takeover guard runs on every pnpm test, and test/probe/hmr-gate.sh continues to gate the HMR updateBundle path (with refreshed pins).

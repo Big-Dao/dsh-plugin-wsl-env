@@ -10,7 +10,10 @@
  * path is invalid, while an app.asar packaging check remains meaningful.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import semver from "semver";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -129,3 +132,31 @@ assert.match(workflow, /dsh-remote-smoke\/probe-child/);
 assert.match(workflow, /profiles\\desktop/);
 assert.match(workflow, /npm\.cmd pack \$plugin/);
 assert.match(workflow, /foreach \(\$dep in @\("diff", "semver", "yaml", "zod"\)\)/);
+
+
+test("hmr-gate.sh default pins carry Cordis-4.3.1-compatible takeover and match TO_VERSION", (t) => {
+  const sh = readFileSync(resolve(ROOT, "test/probe/hmr-gate.sh"), "utf8");
+  const fromSha = /FROM_SPEC="\$\{HMR_GATE_FROM_SPEC:-[^#]+#([0-9a-f]{40})\}"/u.exec(sh)?.[1];
+  const toSha = /TO_SPEC="\$\{HMR_GATE_TO_SPEC[:-]+[^#]+#([0-9a-f]{40})\}"/u.exec(sh)?.[1];
+  const toVersion = /TO_VERSION="\$\{HMR_GATE_TO_VERSION:-([^}]+)\}"/u.exec(sh)?.[1];
+  assert.ok(fromSha !== undefined && toSha !== undefined, "default pins are 40-hex commit SHAs");
+  assert.ok(toVersion !== undefined && semver.valid(toVersion) !== null, "TO_VERSION is semver");
+  /** @param {string} s */
+  const hasCommit = (s) => {
+    try { execFileSync("git", ["cat-file", "-e", s + "^{commit}"], { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; }
+  };
+  if (!hasCommit(fromSha) || !hasCommit(toSha)) { t.diagnostic("pin commits absent in shallow checkout; checked formats only"); return; }
+  /** @param {string} s @param {string} f */
+  const show = (s, f) => execFileSync("git", ["show", s + ":" + f], { cwd: ROOT, encoding: "utf8" });
+  const fromPkg = JSON.parse(show(fromSha, "package.json"));
+  const toPkg = JSON.parse(show(toSha, "package.json"));
+  assert.equal(toPkg.version, toVersion);
+  assert.ok(semver.gt(toPkg.version, fromPkg.version));
+  assert.match(show(toSha, "src/service-takeover.ts"), /Context\.services/u);
+  assert.match(show(toSha, "src/workspace-changes-wsl.ts"), /mountTakeover/u);
+  const hv = /HARNESS_VERSION:\s*"([^"]+)"/u.exec(workflow)?.[1] ?? "";
+  for (const pkg of [fromPkg, toPkg]) {
+    const r = pkg.engines?.dsh;
+    assert.ok(typeof r === "string" && semver.satisfies(hv, r, { includePrerelease: true }), "engines.dsh accepts " + hv);
+  }
+});

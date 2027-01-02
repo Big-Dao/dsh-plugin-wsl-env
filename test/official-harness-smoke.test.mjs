@@ -148,6 +148,10 @@ test("scripts keep the behavior contract", () => {
     "--no-open",
     "--exec",
     "official-smoke-probe.mjs",
+    "bundle-toggle",
+    "hmr-gate-probe.mjs",
+    "HMRPROBE TOGGLE OK",
+    "RESULT: all steps passed",
     "RESULT: all steps passed",
     ".scratch",
     "Stop-Process",
@@ -167,5 +171,17 @@ test("scripts keep the behavior contract", () => {
   const probe = read("../test/probe/official-smoke-probe.mjs");
   for (const needle of ["workspace-write", "denied", "RESULT: all steps passed", "wsl.localhost"]) {
     assert.ok(probe.includes(needle), needle);
+  }
+});
+
+test("official smoke runs bundle disable/re-enable on a clean profile before wire-probe overrides", () => {
+  const ps = read("../scripts/official-harness-smoke.ps1");
+  const dump = ps.indexOf('  Step "dump-config" {');
+  const toggle = ps.indexOf('  Step "bundle-toggle" {');
+  const wire = ps.indexOf('  Step "wire-probe" {');
+  assert.ok(dump > 0 && toggle > dump && wire > toggle, "bundle-toggle runs on clean profile before wire-probe overrides shell/sandbox");
+  const probe = read("./probe/hmr-gate-probe.mjs");
+  for (const needle of ["setBundleEnabled", "runBundleToggle", "HMRPROBE TOGGLE OK"]) {
+    assert.ok(probe.includes(needle), "toggle probe includes " + needle);
   }
 });

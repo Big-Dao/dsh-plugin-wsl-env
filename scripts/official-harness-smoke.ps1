@@ -12,6 +12,8 @@ $scratch = Join-Path $root "test\probe\.scratch"
 $work = Join-Path ([IO.Path]::GetTempPath()) ("dsh-official-smoke-" + [guid]::NewGuid().ToString("N"))
 $probeReport = Join-Path $scratch "official-smoke-probe.report"
 $app = $null
+$toggleLog = Join-Path $work "bundle-toggle.log"
+$script:toggleProcess = $null
 
 function Record([string]$status, [string]$name, [string]$detail = "") {
   Add-Content -LiteralPath $checks -Value "$status`t$name`t$detail"
@@ -138,6 +140,62 @@ try {
     if ($cfg -notmatch "dsh-plugin-wsl-env") { throw "dsh-plugin-wsl-env missing from --dump-config" }
     if ($cfg -match "skipped") { throw "composed profile reports skipped entries" }
     "dsh-plugin-wsl-env composed in profile $profileName"
+  }
+
+  # Drive the same Plugins-page switch a user toggles: pluginManager.setBundleEnabled
+  # false (removes our patch layer, re-activates upstream's local provider rows)
+  # then true (re-mounts our rows over still-draining upstream providers).
+  # Runs on a clean boot of the installed tarball profile — before wire-probe's
+  # shell overrides — so the check reflects the shipped composition as users get
+  # it. The probe row itself lives in --patch (outside the bundle), so it stays
+  # mounted while the bundle is toggled around it.
+  Step "bundle-toggle" {
+    $toggleReport = Join-Path $scratch "official-bundle-toggle.report"
+    $toggleProbe = Join-Path $root "test\probe\hmr-gate-probe.mjs"
+    if (-not (Test-Path -LiteralPath $toggleProbe)) { throw "toggle probe module not found: $toggleProbe" }
+    Remove-Item -LiteralPath $toggleReport -Force -ErrorAction SilentlyContinue
+    $toggleOverlay = Join-Path $scratch "official-bundle-toggle.overlay.yml"
+    Set-Content -LiteralPath $toggleOverlay -Encoding utf8 -Value @"
+- insert:
+    - id: bundle-toggle-probe
+      name: '$toggleProbe'
+      config:
+        mode: toggle
+        name: 'dsh-plugin-wsl-env'
+        version: ''
+        spec: ''
+        registry: ''
+        workspace: '$work'
+        report: '$toggleReport'
+"@
+    $script:toggleProcess = Start-Process -FilePath $dsh.FullName `
+      -ArgumentList @("--profile", $profileName, "--patch", $toggleOverlay, "--no-open", "--port", "0") `
+      -PassThru -RedirectStandardOutput $toggleLog -RedirectStandardError "$toggleLog.err"
+    $deadline = (Get-Date).AddSeconds(300)
+    $report = ""
+    while ($true) {
+      if (Test-Path -LiteralPath $toggleReport) {
+        $report = Get-Content -LiteralPath $toggleReport -Raw
+        if ($report -match "HMRPROBE TOGGLE OK" -or $report -match "HMRPROBE TOGGLE FAIL") { break }
+      }
+      if ($script:toggleProcess.HasExited) {
+        Start-Sleep -Seconds 2
+        if (Test-Path -LiteralPath $toggleReport) { $report = Get-Content -LiteralPath $toggleReport -Raw }
+        break
+      }
+      if ((Get-Date) -gt $deadline) { throw "bundle toggle probe did not settle within 300s: $report" }
+      Start-Sleep -Seconds 2
+    }
+    Stop-Process -Id $script:toggleProcess.Id -Force -ErrorAction SilentlyContinue
+    & taskkill.exe /PID $script:toggleProcess.Id /T /F 2>&1 | Out-Null
+    if (-not $script:toggleProcess.WaitForExit(15000)) { throw "bundle toggle CLI did not exit after taskkill" }
+    if ($report -notmatch "HMRPROBE TOGGLE OK") { throw "bundle disable/re-enable did not pass:`n$report" }
+    $manifestPath = Join-Path $dshHome "profiles\$profileName\package.json"
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $bundles = @($manifest.dsh.profile.bundles)
+    if ($bundles -notcontains "dsh-plugin-wsl-env") { throw "bundle not re-selected in package.json after toggle: $($bundles -join ',')" }
+    $summary = (($report -split "`r?`n") | Where-Object { $_ -match "disable application=|enable application=" }) -join "; "
+    ($summary -replace "`t", " ")
   }
 
   # Composition alone proves nothing about the plugin's runtime seams. The
@@ -320,6 +378,10 @@ try {
     Stop-Process -Id $script:probeProcess.Id -Force -ErrorAction SilentlyContinue
     $script:probeProcess.WaitForExit(10000) | Out-Null
   }
+  if ($script:toggleProcess -and -not $script:toggleProcess.HasExited) {
+    & taskkill.exe /PID $script:toggleProcess.Id /T /F 2>&1 | Out-Null
+    $script:toggleProcess.WaitForExit(10000) | Out-Null
+  }
   # The logs keep the web endpoint's session token; the evidence contract
   # excludes auth tokens. The writers' redirection handles can outlive them
   # (a detached child survives the tree kill), so never rewrite the originals:
@@ -329,7 +391,9 @@ try {
     @($log, "official-harness-smoke.desktop.log"),
     @("$log.err", "official-harness-smoke.desktop.log.err"),
     @($probeCliLog, "official-harness-smoke.probe-cli.log"),
-    @("$probeCliLog.err", "official-harness-smoke.probe-cli.log.err")
+    @("$probeCliLog.err", "official-harness-smoke.probe-cli.log.err"),
+    @($toggleLog, "official-harness-smoke.bundle-toggle.log"),
+    @("$toggleLog.err", "official-harness-smoke.bundle-toggle.log.err")
   )
   foreach ($pair in $evidencePairs) {
     $src = $pair[0]

@@ -240,7 +240,7 @@ terminal if you would rather not see the prompt.
 | `pnpm test` | style checks, relative links, requirement citations, doc consistency, syntax pass, build consistency, type check, and unit tests | no |
 | `pnpm run lint:links` | relative Markdown links in README, CONTRIBUTING, AGENTS and `docs/**` | no |
 | `pnpm run test:coverage` | unit tests with coverage, then the per-module gate: every `lib/*.js` measured or allowlisted, per-module floors 85/70/60 | no |
-| `pnpm run test:red-before` | the red-before gate: for a `fix:` commit, checks the parent out into a throwaway worktree, overlays the commit's `test/` paths, and requires at least one test that is red on the parent and green on the commit; red on both sides is an error, never a catcher. CI runs it on pull requests and pushes to `main` with the whole range as one unit | no; needs full git history (not a shallow clone) |
+| `pnpm run test:red-before` | the red-before gate: for a `fix:` commit, or any commit/range that changes `src/` runtime sources together with candidate test files (`test/*.test.mjs` or `test/style.mjs`) regardless of subject (including `Release`), checks the parent out into a throwaway worktree, overlays `test/` paths, and requires at least one test that is red on the parent and green on the commit; red on both sides is an error, never a catcher. Non-`fix:` units touching only tests or only `src/` without candidate tests are skipped. CI runs it on pull requests and pushes to `main` with the whole range as one unit | no; needs full git history (not a shallow clone) |
 | `pnpm run test:browser` | the web client rendered in headless Chromium: layout, visibility, clicks, badge effect timing, panel list, remote-workspace display adapters and mapped-drive previews; V8 line/function coverage per `client/*.js` against the floors in `test/browser/client-coverage.json` | no; `pnpm exec playwright install chromium` once |
 | `pnpm run lint:style` | style and lint rules | no |
 | `pnpm run lint:build` | the build-freshness check: `src/` and `client/` artifacts exist and committed `lib/` and `client.js` bytes match a real build | no |
@@ -520,7 +520,11 @@ Windows + WSL machine; unit tests, docs and packaging changes do not.
   test sit in two commits, the whole pull request is judged as one unit. The
   gate cannot judge a fix to test code alone (it overlays every `test/` change
   onto the parent, carrying the fix along); such a commit takes no `fix:`
-  prefix and its body names the CI leg that arbitrates it.
+  prefix and its body names the CI leg that arbitrates it. Independently, any
+  commit or range that changes both `src/` and candidate test files is judged
+  like a fix even under a `Release ...` subject (so a fix bundled into a
+  release commit cannot bypass the gate); `src/`-only edits without candidate
+  test changes are not asked for a red test.
 - Explain why in the body. What changed is already visible in the diff.
 - Add a `CHANGELOG.md` entry under `## [Unreleased]` for a behaviour change, first
   under the matching `#### 新增 / 变更 / 修复` subsection of the `### 中文` block,

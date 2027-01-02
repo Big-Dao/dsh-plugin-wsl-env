@@ -14,7 +14,10 @@
  * new tests against the broken parent to find out.
  *
  * This script does exactly that, mechanically, for every commit whose subject
- * claims a fix (`fix:` / `fix(scope):`, the prefix the recent history uses):
+ * claims a fix (`fix:` / `fix(scope):`) — and for any commit or range that
+ * changes `src/` runtime sources together with a runnable candidate test,
+ * regardless of subject (`Release ...` subjects have carried bug fixes with
+ * tests past a prefix-only gate, where they were skipped as non-fixes):
  *
  *   1. check out the fix commit (HEAD side) and its parent (BASE side) into
  *      two throwaway worktrees, each with this checkout's `node_modules`
@@ -28,11 +31,11 @@
  *      counted as a catcher).
  *
  * A fix passes when it has at least one CATCHER and no ERROR. Commits that do
- * not claim a fix are listed and skipped, so a docs, test-only or refactor
- * commit is never asked for a red it cannot have; `--all` drops that
- * exemption for a local sweep. `--scope range` judges the whole range as one
- * unit, which is what a pull request is: a fix and its test may legitimately
- * sit in two commits.
+ * not claim a fix and touch neither `src/` + tests together are listed and
+ * skipped, so a docs, test-only or pure refactor commit is never asked for a
+ * red it cannot have; `--all` drops that exemption for a local sweep.
+ * `--scope range` judges the whole range as one unit, which is what a pull
+ * request is: a fix and its test may legitimately sit in two commits.
  *
  * The script never touches the working tree it runs from: it only adds and
  * removes worktrees under the OS temp directory, and `git checkout <sha> --
@@ -81,6 +84,22 @@ const OVERLAY = /^test\//u;
  * @returns {boolean} true for `fix: ...` and `fix(scope): ...`, case-insensitively.
  */
 export const isFixSubject = (subject) => /^fix(?:\([^)]*\))?!?:\s/iu.test(subject);
+
+/** Shipped runtime source paths whose behavior a test update may be asserting. */
+const RUNTIME_SOURCE = /^src\//u;
+
+/**
+ * Whether a commit or range changes `src/` runtime sources and adds or
+ * modifies a runnable candidate test at the same time. Such a unit is judged
+ * like a fix even under a `Release ...` or non-conventional subject: at least
+ * one of its changed tests must distinguish the new runtime from the old.
+ * Units that only touch `src/` (e.g. test-free refactors) or only touch
+ * `test/` are left to their own gates unless their subject says `fix:`.
+ * @param {string[]} presentPaths - repository-relative paths added or modified (not deleted).
+ * @returns {boolean} true when both a runtime source and a candidate test changed.
+ */
+export const changesRuntimeWithTests = (presentPaths) =>
+  presentPaths.some((path) => RUNTIME_SOURCE.test(path)) && presentPaths.some(isCandidate);
 
 /**
  * Whether a changed path is a test this gate can run.
@@ -347,21 +366,23 @@ export async function main(argv = process.argv.slice(2)) {
       const commits = commitsBetween(repo, base, head);
       const subjects = commits.map((sha) => git(repo, ["log", "-1", "--format=%s", sha]));
       const anyFix = subjects.some(isFixSubject);
+      const runtimeWithTests = changesRuntimeWithTests(changedPaths(repo, base, head).present);
       reports.push(await judge(repo, scratch, {
         label: `${base.slice(0, 7)}..${head.slice(0, 7)} (${commits.length} commit(s))`,
         subject: anyFix ? subjects.find(isFixSubject) ?? "" : "no fix commit in range",
-        subjectIsFix: values.all || anyFix,
+        subjectIsFix: values.all || anyFix || runtimeWithTests,
         base,
         head,
       }, { files, timeoutMs }));
     } else {
       for (const sha of commitsBetween(repo, base, head)) {
         const subject = git(repo, ["log", "-1", "--format=%s", sha]);
+        const parent = resolveCommit(repo, `${sha}^`);
         reports.push(await judge(repo, scratch, {
           label: sha.slice(0, 7),
           subject,
-          subjectIsFix: values.all || isFixSubject(subject),
-          base: resolveCommit(repo, `${sha}^`),
+          subjectIsFix: values.all || isFixSubject(subject) || changesRuntimeWithTests(changedPaths(repo, parent, sha).present),
+          base: parent,
           head: sha,
         }, { files, timeoutMs }));
       }
@@ -401,7 +422,7 @@ const print = (reports, format) => {
   }
   for (const report of reports) {
     console.log(`${report.label}  ${report.subject}`);
-    console.log(`  ${report.subjectIsFix ? "subject: fix" : "skipped: not a fix (use --all to judge it)"}`);
+    console.log(`  ${report.subjectIsFix ? "subject: fix or runtime+test change" : "skipped: not a fix or runtime+test change (use --all to judge it)"}`);
     if (report.overlay.length > 0) console.log(`  overlay: ${report.overlay.join(", ")}`);
     for (const entry of report.results) console.log(`  ${entry.verdict.padEnd(12)} ${entry.file}${entry.before.length > 0 ? `  (before: ${entry.before})` : ""}${entry.after.length > 0 ? `  (after: ${entry.after})` : ""}`);
     console.log(`  verdict: ${report.verdict} (${report.catchers} catcher, ${report.results.filter((entry) => entry.verdict === "GREEN-BEFORE").length} green-before, ${report.errors} error)\n`);

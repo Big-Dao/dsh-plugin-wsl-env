@@ -10,7 +10,10 @@
  * path is invalid, while an app.asar packaging check remains meaningful.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import semver from "semver";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -129,3 +132,65 @@ assert.match(workflow, /dsh-remote-smoke\/probe-child/);
 assert.match(workflow, /profiles\\desktop/);
 assert.match(workflow, /npm\.cmd pack \$plugin/);
 assert.match(workflow, /foreach \(\$dep in @\("diff", "semver", "yaml", "zod"\)\)/);
+
+test("cloud-wsl-gate runs the real setBundleEnabled toggle probe on the PR's installed profile", () => {
+  const launchIdx = workflow.indexOf("- name: Launch desktop app and verify plugin profile");
+  const toggleIdx = workflow.indexOf("- name: Verify bundle disable and re-enable over HMR");
+  const fenceIdx = workflow.indexOf("- name: Exercise WSL bwrap fence");
+  assert.ok(launchIdx >= 0 && toggleIdx > launchIdx && fenceIdx > toggleIdx, "toggle step runs after desktop smoke and before bwrap/closed-app probes");
+  const step = workflow.slice(toggleIdx, fenceIdx);
+  assert.match(step, /hmr-gate-probe\.mjs/u);
+  assert.match(step, /mode: toggle/u);
+  assert.match(step, /name: 'dsh-plugin-wsl-env'/u);
+  assert.match(step, /HMRPROBE TOGGLE OK/u);
+  assert.match(step, /cloud-bundle-(?:toggle-report\.txt|toggle\.stdout\.log|toggle\.stderr\.log)/u);
+  assert.doesNotMatch(step, /--expose-internals/u);
+});
+
+test("hmr-gate.sh exercises bundle disable/re-enable after update+restart and pins current-compatible commits", (t) => {
+  const sh = readFileSync(resolve(ROOT, "test/probe/hmr-gate.sh"), "utf8");
+  const verifyIdx = sh.indexOf('grep -q "HMRPROBE VERIFY OK"');
+  const toggleIdx = sh.indexOf('grep -q "HMRPROBE TOGGLE OK"');
+  assert.ok(verifyIdx > 0 && toggleIdx > verifyIdx, "toggle leg runs after update and restart legs");
+  assert.match(sh, /MODE toggle NAME "\$NAME"/u);
+  assert.match(sh, /HMR_GATE_TOGGLE/u);
+
+  const fromSha = /FROM_SPEC="\$\{HMR_GATE_FROM_SPEC:-[^#]+#([0-9a-f]{40})\}"/u.exec(sh)?.[1];
+  const toSha = /TO_SPEC="\$\{HMR_GATE_TO_SPEC[:-]+[^#]+#([0-9a-f]{40})\}"/u.exec(sh)?.[1];
+  const toVersion = /TO_VERSION="\$\{HMR_GATE_TO_VERSION:-([^}]+)\}"/u.exec(sh)?.[1];
+  assert.ok(fromSha !== undefined && toSha !== undefined, "default FROM_SPEC and TO_SPEC are full 40-hex Git pins");
+  assert.ok(toVersion !== undefined && semver.valid(toVersion) !== null, "TO_VERSION is a semver version");
+
+  /** @param {string} sha */
+  const hasCommit = (sha) => {
+    try {
+      execFileSync("git", ["cat-file", "-e", sha + "^{commit}"], { cwd: ROOT, stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!hasCommit(fromSha) || !hasCommit(toSha)) {
+    t.diagnostic("git objects for pins absent in this shallow checkout; checked pin formats only");
+    return;
+  }
+  const show = (/** @type {string} */ sha, /** @type {string} */ file) =>
+    execFileSync("git", ["show", sha + ":" + file], { cwd: ROOT, encoding: "utf8" });
+  const fromPkg = JSON.parse(show(fromSha, "package.json"));
+  const toPkg = JSON.parse(show(toSha, "package.json"));
+  assert.equal(toPkg.version, toVersion, "TO_VERSION matches package.json at TO_SPEC");
+  assert.ok(semver.gt(toPkg.version, fromPkg.version), "TO version must be newer than FROM version for updateBundle");
+
+  // Cordis 4.3.1 (DSH 0.4.1-alpha.2) removed reflect.get(name, false): a TO
+  // mount that checks occupancy via reflect.get misses unloading providers
+  // and fails HMR update with duplicate provide. FROM only cold-boots before
+  // the update, where slots are empty.
+  assert.match(show(toSha, "src/service-takeover.ts"), /Context\.services/u);
+  assert.match(show(toSha, "src/workspace-changes-wsl.ts"), /mountTakeover/u);
+
+  const harnessVersion = /HARNESS_VERSION:\s*"([^"]+)"/u.exec(workflow)?.[1] ?? "";
+  for (const pkg of [fromPkg, toPkg]) {
+    const range = pkg.engines?.dsh;
+    assert.ok(typeof range === "string" && semver.satisfies(harnessVersion, range, { includePrerelease: true }), "pin engines.dsh (" + String(range) + ") must accept Harness " + harnessVersion);
+  }
+});

@@ -38,6 +38,9 @@ LOG="${WSL_PROBE_LOG:-$(mktemp "$SCRATCH/full-probe.XXXXXX.log")}"
 # runner now bounds each probe and reports a timeout as its own verdict.
 # run.sh is the slowest by design; the default leaves it room on a slow VM.
 PROBE_TIMEOUT="${DSH_WSL_ENV_PROBE_TIMEOUT:-900}"
+# Pool concurrency for distro-only probes while the serial Harness lane runs
+# alongside (default 3 on real suites; DSH_WSL_ENV_PROBE_JOBS=1 forces the legacy
+# fully serial order). agent-restart.sh always runs alone after both lanes.
 
 echo "full probe suite; log: $LOG" >&2
 
@@ -213,33 +216,215 @@ if [ -z "${WSL_PROBE_SUITE:-}" ] && [ "${WSL_PROBE_SKIP_WAIT:-}" != "1" ] && [ -
   fi
 fi
 
-for probe in "${SUITE[@]}"; do
-  # A probe may declare its prerequisite as a machine-readable header line
-  # (`# prereq: <command>`). A failed prerequisite is a SKIP with the
-  # command's stderr as the reason — never a pass, never a bare failure.
-  prereq="$(sed -n 's/^# prereq: //p' "$PROBE_DIR/$probe" | head -1)"
-  if [ -n "$prereq" ] && ! prereq_reason="$(bash -c "$prereq" 2>&1)"; then
-    echo "" | tee -a "$LOG"
-    echo "═══ $probe ═══" | tee -a "$LOG"
-    echo "SKIP  $probe (${prereq_reason:-prerequisite command failed})" | tee -a "$LOG"
-    printf 'SKIP\t%s\t%s\n' "$probe" "${prereq_reason:-prerequisite command failed}" >> "$RESULTS"
-    continue
-  fi
-  echo ""
-  echo "═══ $probe ═══" | tee -a "$LOG"
-  if timeout --kill-after=10 "$PROBE_TIMEOUT" bash "$PROBE_DIR/$probe" >>"$LOG" 2>&1; then
-    echo "PASS  $probe" | tee -a "$LOG"
-    printf 'PASS\t%s\n' "$probe" >> "$RESULTS"
-  else
-    status=$?
-    if [ "$status" = 124 ] || [ "$status" = 137 ]; then
-      echo "FAIL  $probe (timeout after ${PROBE_TIMEOUT}s; the log tail names where it sat)" | tee -a "$LOG"
-      printf 'FAIL\t%s\ttimeout\n' "$probe" >> "$RESULTS"
-    else
-      echo "FAIL  $probe (status $status)" | tee -a "$LOG"
-      printf 'FAIL\t%s\t%s\n' "$probe" "$status" >> "$RESULTS"
+TIMINGS="$SCRATCH/probe-timings.$$.$RANDOM.tsv"
+: > "$TIMINGS"
+RUN_TMP=""
+trap '[ -n "${RUN_TMP:-}" ] && rm -rf "$RUN_TMP"; rm -f "${TIMINGS:-}"' EXIT
+
+if [ -n "${WSL_PROBE_SUITE:-}" ]; then DEFAULT_JOBS=1; else DEFAULT_JOBS=3; fi
+case "${DSH_WSL_ENV_PROBE_JOBS:-$DEFAULT_JOBS}" in
+  ""|*[!0-9]*) JOBS=1 ;;
+  *) JOBS="${DSH_WSL_ENV_PROBE_JOBS:-$DEFAULT_JOBS}" ;;
+esac
+if [ "$JOBS" -lt 1 ]; then JOBS=1; fi
+
+# Serial execution (default for offline custom suites and JOBS=1). The log,
+# results and verdict formats are identical in both modes.
+run_serial_inline() {
+  local probe t0 t1 prereq prereq_reason status
+  for probe in "$@"; do
+    t0=$(date +%s%3N)
+    # A probe may declare its prerequisite as a machine-readable header line
+    # (`# prereq: <command>`). A failed prerequisite is a SKIP with the
+    # command's stderr as the reason — never a pass, never a bare failure.
+    prereq="$(sed -n 's/^# prereq: //p' "$PROBE_DIR/$probe" | head -1)"
+    if [ -n "$prereq" ] && ! prereq_reason="$(bash -c "$prereq" 2>&1)"; then
+      echo "" | tee -a "$LOG"
+      echo "═══ $probe ═══" | tee -a "$LOG"
+      echo "SKIP  $probe (${prereq_reason:-prerequisite command failed})" | tee -a "$LOG"
+      printf 'SKIP\t%s\t%s\n' "$probe" "${prereq_reason:-prerequisite command failed}" >> "$RESULTS"
+      t1=$(date +%s%3N); printf '%s\t%s\n' "$((t1 - t0))" "$probe" >> "$TIMINGS"
+      continue
     fi
+    echo ""
+    echo "═══ $probe ═══" | tee -a "$LOG"
+    if timeout --kill-after=10 "$PROBE_TIMEOUT" bash "$PROBE_DIR/$probe" >>"$LOG" 2>&1; then
+      echo "PASS  $probe" | tee -a "$LOG"
+      printf 'PASS\t%s\n' "$probe" >> "$RESULTS"
+    else
+      status=$?
+      if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+        echo "FAIL  $probe (timeout after ${PROBE_TIMEOUT}s; the log tail names where it sat)" | tee -a "$LOG"
+        printf 'FAIL\t%s\ttimeout\n' "$probe" >> "$RESULTS"
+      else
+        echo "FAIL  $probe (status $status)" | tee -a "$LOG"
+        printf 'FAIL\t%s\t%s\n' "$probe" "$status" >> "$RESULTS"
+      fi
+    fi
+    t1=$(date +%s%3N); printf '%s\t%s\n' "$((t1 - t0))" "$probe" >> "$TIMINGS"
+  done
+}
+
+if [ "$JOBS" -lt 2 ]; then
+  run_serial_inline "${SUITE[@]}"
+  if [ -s "$TIMINGS" ]; then
+    echo "slowest probes (wall time):" | tee -a "$LOG" >&2
+    sort -nr "$TIMINGS" | head -n 8 | awk -F '\t' '{ printf "  %5.1fs  %s\n", $1/1000, $2 }' | tee -a "$LOG" >&2
+  fi
+  finish
+fi
+
+# Parallel scheduling (DSH_WSL_ENV_PROBE_JOBS >= 2, default 3 for real suites).
+# Three disjoint groups keep shared state safe without pairwise surprises:
+#   * serial lane (1 worker): probes that boot the shared `wslfs` Harness, plus
+#     `mode.sh` (writes ~/.dsh-fsprobe/mode, inside run.sh's fs-probe root) and
+#     any custom/unlisted probe. Runs alongside the pool, never itself.
+#   * bounded pool (`JOBS` workers): audited distro-only probes — no Harness
+#     boot, no global pkill/wsl shutdown, PID- or mktemp-unique scratch paths.
+#     Listed longest-first so slow probes start first.
+#   * exclusive tail: runs alone after BOTH lanes have finished.
+POOL_ORDER=(watch.sh electron-doctor.sh sandbox.sh cache-write.sh agent.sh exec.sh substrate.sh skills.sh native-session.sh environment-wsl.sh)
+EXCLUSIVE_NAMES=(agent-restart.sh)
+
+list_has() {
+  local needle="$1" item
+  shift
+  for item in "$@"; do [ "$item" = "$needle" ] && return 0; done
+  return 1
+}
+
+SERIAL_IDX=()
+POOL_IDX=()
+EXCL_IDX=()
+for ((i = 0; i < ${#SUITE[@]}; i++)); do
+  probe="${SUITE[$i]}"
+  if list_has "$probe" "${EXCLUSIVE_NAMES[@]}"; then
+    EXCL_IDX+=("$i")
+  elif list_has "$probe" "${POOL_ORDER[@]}"; then
+    POOL_IDX+=("$i")
+  else
+    SERIAL_IDX+=("$i")
   fi
 done
+# Order pool work longest-first by POOL_ORDER rather than raw SUITE order.
+POOL_SORTED=()
+for probe in "${POOL_ORDER[@]}"; do
+  for idx in "${POOL_IDX[@]}"; do
+    [ "${SUITE[$idx]}" = "$probe" ] && POOL_SORTED+=("$idx")
+  done
+done
+POOL_IDX=("${POOL_SORTED[@]}")
+
+RUN_TMP="$(mktemp -d "$SCRATCH/probe-jobs.XXXXXX")"
+
+# Worker: run one probe (or its prereq) into isolated files, then publish .done.
+run_one_to_files() {
+  local idx="$1" probe="${SUITE[$1]}"
+  local out="$RUN_TMP/$idx.out" t0 t1 prereq reason status
+  t0=$(date +%s%3N)
+  prereq="$(sed -n 's/^# prereq: //p' "$PROBE_DIR/$probe" | head -1)"
+  if [ -n "$prereq" ] && ! reason="$(bash -c "$prereq" 2>&1)"; then
+    reason="${reason:-prerequisite command failed}"
+    printf '%s\n' "$reason" > "$RUN_TMP/$idx.detail"
+    printf 'SKIP\n' > "$RUN_TMP/$idx.kind"
+    printf 'SKIP  %s (%s)\n' "$probe" "$reason" > "$RUN_TMP/$idx.verdict"
+    : > "$out"
+  else
+    status=0
+    timeout --kill-after=10 "$PROBE_TIMEOUT" bash "$PROBE_DIR/$probe" >"$out" 2>&1 || status=$?
+    if [ "$status" = "0" ]; then
+      printf 'PASS\n' > "$RUN_TMP/$idx.kind"
+      printf 'PASS  %s\n' "$probe" > "$RUN_TMP/$idx.verdict"
+    elif [ "$status" = "124" ] || [ "$status" = "137" ]; then
+      printf 'FAIL\n' > "$RUN_TMP/$idx.kind"
+      printf 'FAIL  %s (timeout after %ss; the log tail names where it sat)\n' "$probe" "$PROBE_TIMEOUT" > "$RUN_TMP/$idx.verdict"
+      printf 'timeout\n' > "$RUN_TMP/$idx.fstatus"
+    else
+      printf 'FAIL\n' > "$RUN_TMP/$idx.kind"
+      printf 'FAIL  %s (status %s)\n' "$probe" "$status" > "$RUN_TMP/$idx.verdict"
+      printf '%s\n' "$status" > "$RUN_TMP/$idx.fstatus"
+    fi
+  fi
+  t1=$(date +%s%3N)
+  printf '%s\n' "$((t1 - t0))" > "$RUN_TMP/$idx.ms"
+  : > "$RUN_TMP/$idx.done"
+}
+
+# Main process is the only writer to LOG and RESULTS: flushes completed blocks
+# whole so parallel probes never interleave lines in the log or results file.
+flush_one() {
+  local idx="$1" probe="${SUITE[$1]}" kind
+  [ -f "$RUN_TMP/$idx.flushed" ] && return 0
+  kind="$(cat "$RUN_TMP/$idx.kind")"
+  echo ""
+  printf '═══ %s ═══\n' "$probe" | tee -a "$LOG"
+  cat "$RUN_TMP/$idx.out" >> "$LOG"
+  tee -a "$LOG" < "$RUN_TMP/$idx.verdict"
+  case "$kind" in
+    PASS) printf 'PASS\t%s\n' "$probe" >> "$RESULTS" ;;
+    SKIP) printf 'SKIP\t%s\t%s\n' "$probe" "$(cat "$RUN_TMP/$idx.detail")" >> "$RESULTS" ;;
+    *) printf 'FAIL\t%s\t%s\n' "$probe" "$(cat "$RUN_TMP/$idx.fstatus")" >> "$RESULTS" ;;
+  esac
+  printf '%s\t%s\n' "$(cat "$RUN_TMP/$idx.ms")" "$probe" >> "$TIMINGS"
+  : > "$RUN_TMP/$idx.flushed"
+}
+
+# Background lane A: serial probes (Harness boots etc.) on one worker.
+LANE_PIDS=()
+if [ "${#SERIAL_IDX[@]}" -gt 0 ]; then
+  ( for idx in "${SERIAL_IDX[@]}"; do run_one_to_files "$idx"; done ) &
+  LANE_PIDS+=("$!")
+fi
+
+# Background lane B: bounded pool over allowlisted distro-only probes.
+POOL_COUNT="${#POOL_IDX[@]}"
+POOL_WORKERS="$JOBS"
+if [ "$POOL_WORKERS" -gt "$POOL_COUNT" ]; then POOL_WORKERS="$POOL_COUNT"; fi
+claim_pool_item() (
+  flock -x 9
+  pos=0
+  [ -f "$RUN_TMP/pool.pos" ] && pos="$(cat "$RUN_TMP/pool.pos")"
+  if [ "$pos" -lt "$POOL_COUNT" ]; then
+    printf '%s\n' "${POOL_IDX[$pos]}"
+    printf '%s' "$((pos + 1))" > "$RUN_TMP/pool.pos"
+  fi
+) 9>"$RUN_TMP/pool.lock"
+
+for ((w = 0; w < POOL_WORKERS; w++)); do
+  (
+    while true; do
+      idx="$(claim_pool_item)"
+      [ -z "$idx" ] && break
+      run_one_to_files "$idx"
+    done
+  ) &
+  LANE_PIDS+=("$!")
+done
+
+PARALLEL_TOTAL=$((${#SERIAL_IDX[@]} + POOL_COUNT))
+flushed=0
+while [ "$flushed" -lt "$PARALLEL_TOTAL" ]; do
+  progressed=0
+  for ((i = 0; i < PARALLEL_TOTAL; i++)); do
+    if [ -f "$RUN_TMP/$i.done" ] && [ ! -f "$RUN_TMP/$i.flushed" ]; then
+      flush_one "$i"
+      flushed=$((flushed + 1))
+      progressed=1
+    fi
+  done
+  if [ "$flushed" -lt "$PARALLEL_TOTAL" ] && [ "$progressed" = "0" ]; then sleep 0.2; fi
+done
+for pid in "${LANE_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
+
+# Exclusive tail: runs strictly alone after both lanes have exited.
+for idx in "${EXCL_IDX[@]}"; do
+  run_one_to_files "$idx"
+  flush_one "$idx"
+done
+
+if [ -s "$TIMINGS" ]; then
+  echo "slowest probes (wall time):" | tee -a "$LOG" >&2
+  sort -nr "$TIMINGS" | head -n 8 | awk -F '\t' '{ printf "  %5.1fs  %s\n", $1/1000, $2 }' | tee -a "$LOG" >&2
+fi
 
 finish

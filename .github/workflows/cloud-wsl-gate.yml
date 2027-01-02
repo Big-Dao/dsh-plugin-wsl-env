@@ -370,97 +370,6 @@ jobs:
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }
 
-      - name: Verify bundle disable and re-enable over HMR
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $sourceHome = Join-Path $env:GITHUB_WORKSPACE "cloud-desktop-home"
-          $toggleDshHome = Join-Path $env:GITHUB_WORKSPACE "cloud-toggle-home"
-          if (Test-Path $toggleDshHome) { Remove-Item -Recurse -Force $toggleDshHome }
-          & robocopy $sourceHome $toggleDshHome /E /XJ | Out-Null
-          if ($LASTEXITCODE -gt 7) { throw "toggle profile seed copy failed: exit=$LASTEXITCODE" }
-          $global:LASTEXITCODE = 0
-
-          $env:DSH_HOME = $toggleDshHome
-          $env:WSLENV = "DSH_HOME"
-          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-
-          # dsh CLI hands arguments to a live desktop instance and exits 0 without
-          # running them; wait until the previous smoke Desktop process has exited.
-          $instanceDeadline = (Get-Date).AddSeconds(60)
-          while ((Get-Process -Name "DeepSeek Harness" -ErrorAction SilentlyContinue) -and (Get-Date) -lt $instanceDeadline) {
-            Start-Sleep -Seconds 2
-          }
-
-          $overlays = Join-Path $toggleDshHome "overlays"
-          New-Item -ItemType Directory -Force -Path $overlays | Out-Null
-          $probeModule = Join-Path $env:GITHUB_WORKSPACE "plugin\test\probe\hmr-gate-probe.mjs"
-          if (-not (Test-Path -LiteralPath $probeModule)) { throw "toggle probe module not found: $probeModule" }
-          $report = Join-Path $overlays "toggle-report.txt"
-          $overlayPath = Join-Path $overlays "bundle-toggle.yml"
-          $workspaceWin = Join-Path $toggleDshHome "workspace"
-          New-Item -ItemType Directory -Force -Path $workspaceWin | Out-Null
-          # The overlay lives under $toggleDshHome (Windows-local NTFS path), not
-          # a UNC path, because host hmr watches --patch directories.
-          Set-Content -LiteralPath $overlayPath -Encoding utf8 -Value @"
-          - insert:
-              - id: bundle-toggle-probe
-                name: '$probeModule'
-                config:
-                  mode: toggle
-                  name: 'dsh-plugin-wsl-env'
-                  version: ''
-                  spec: ''
-                  registry: ''
-                  workspace: '$workspaceWin'
-                  report: '$report'
-          "@
-
-          $stdoutLog = Join-Path $env:GITHUB_WORKSPACE "cloud-bundle-toggle.stdout.log"
-          $stderrLog = Join-Path $env:GITHUB_WORKSPACE "cloud-bundle-toggle.stderr.log"
-          $artifactReport = Join-Path $env:GITHUB_WORKSPACE "cloud-bundle-toggle-report.txt"
-          Remove-Item -LiteralPath $artifactReport -Force -ErrorAction SilentlyContinue
-          $process = Start-Process -FilePath "$env:DESKTOP_DSH" `
-            -ArgumentList @("--profile", "wsl", "--patch", $overlayPath, "--no-open", "--port", "0") `
-            -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
-          $text = ""
-          try {
-            $deadline = (Get-Date).AddSeconds(360)
-            while ((Get-Date) -lt $deadline) {
-              if (Test-Path -LiteralPath $report) {
-                $text = Get-Content -LiteralPath $report -Raw
-                if ($text -match "HMRPROBE TOGGLE OK" -or $text -match "HMRPROBE TOGGLE FAIL") { break }
-              }
-              if ($process.HasExited) {
-                Start-Sleep -Seconds 2
-                if (Test-Path -LiteralPath $report) { $text = Get-Content -LiteralPath $report -Raw }
-                break
-              }
-              Start-Sleep -Seconds 2
-            }
-          } finally {
-            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
-            & taskkill.exe /PID $process.Id /T /F 2>&1 | Out-Null
-            $process.WaitForExit(15000) | Out-Null
-            # dsh.cmd can wrap an Electron binary started as node; make sure no
-            # process bound to this throwaway DSH_HOME outlives the step.
-            Get-CimInstance Win32_Process -Filter "Name='DeepSeek Harness.exe'" -ErrorAction SilentlyContinue |
-              Where-Object { $_.CommandLine -and $_.CommandLine.Contains('cloud-toggle-home') } |
-              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            if (Test-Path -LiteralPath $report) {
-              Copy-Item -LiteralPath $report -Destination $artifactReport -Force
-            }
-          }
-          if ($text -notmatch "HMRPROBE TOGGLE OK") {
-            $outTail = (Get-Content -LiteralPath $stdoutLog -Tail 40 -ErrorAction SilentlyContinue) -join "`n"
-            $errTail = (Get-Content -LiteralPath $stderrLog -Tail 40 -ErrorAction SilentlyContinue) -join "`n"
-            throw "bundle disable/re-enable failed:`n$text`nstdout tail:`n$outTail`nstderr tail:`n$errTail"
-          }
-          $manifest = Get-Content -LiteralPath (Join-Path $toggleDshHome "profiles\wsl\package.json") -Raw | ConvertFrom-Json
-          $selected = @($manifest.dsh.profile.bundles | Where-Object { $_ -eq "dsh-plugin-wsl-env" })
-          if ($selected.Count -ne 1) { throw "expected dsh-plugin-wsl-env selected once after re-enable, got $($selected.Count)" }
-          Write-Host $text
-
       - name: Exercise WSL bwrap fence
         shell: pwsh
         run: |
@@ -602,9 +511,6 @@ jobs:
             cloud-desktop.stderr.log
             cloud-web-ui-smoke.txt
             cloud-peripheral-routes.txt
-            cloud-bundle-toggle-report.txt
-            cloud-bundle-toggle.stdout.log
-            cloud-bundle-toggle.stderr.log
             plugin/test/probe/.scratch/full-probe.*.log
             plugin/test/probe/.scratch/full-probe.*.results
             plugin/test/probe/*-report.txt

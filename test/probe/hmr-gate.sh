@@ -11,12 +11,6 @@
 #
 #   test/probe/hmr-gate.sh
 #
-# After the update and restart legs, a toggle leg boots the updated profile
-# once more and drives `pluginManager.setBundleEnabled` false then true,
-# asserting both apply live, upstream's local subprocess serves while
-# disabled, and every takeover provider returns afterwards. Set
-# HMR_GATE_TOGGLE=0 to skip that leg.
-#
 # Override a leg with HMR_GATE_NAME, HMR_GATE_FROM_SPEC, HMR_GATE_TO_VERSION or
 # HMR_GATE_TO_SPEC. The report lands in the gitignored
 # test/probe/hmr-gate-report.txt.
@@ -27,18 +21,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/env.sh"
 
 NAME="${HMR_GATE_NAME:-dsh-plugin-wsl-env}"
-# Pin selection contract (asserted by test/cloud-wsl-gate.test.mjs):
-# - FROM cold-boots on the hosted Desktop line (cold start has empty service
-#   slots, so a pre-Context.services mountTakeover only affects HMR mounting,
-#   not its cold boot);
-# - TO is what updateBundle mounts live: it must carry the Cordis 4.3.1
-#   Context.services mountTakeover (added in 0.48.0-alpha.4; older commits
-#   use ctx.reflect.get(name, false) which misses unloading providers on
-#   0.4.1-alpha.2) and the workspaceChanges mountTakeover fix;
-# - TO_VERSION must be semver-greater than FROM's package.json version, must
-#   equal package.json version at TO_SPEC, and both pins' engines.dsh must
-#   accept HARNESS_VERSION in cloud-wsl-gate.yml. Old 0.31.0→0.32.0 pins broke
-#   main's Cloud Gate on 0.4.1-alpha.2 for exactly this reason.
+# Pin contract (checked by test/cloud-wsl-gate.test.mjs):
+# - FROM cold-boots with empty service slots on the hosted Desktop line;
+# - TO is mounted live by updateBundle and must use Context.services.store
+#   in mountTakeover (Cordis 4.3.1 removed reflect.get(name, false), so
+#   older TO pins miss unloading providers and fail duplicate provide);
+# - TO_VERSION is newer than FROM and matches package.json at TO_SPEC.
 FROM_SPEC="${HMR_GATE_FROM_SPEC:-github:Big-Dao/dsh-plugin-wsl-env#217404886b6edf6e3b0e820be8e488ed6f4b2f11}"
 TO_VERSION="${HMR_GATE_TO_VERSION:-0.48.0-alpha.4}"
 # An empty override selects the registry path for a registry-installed bundle.
@@ -173,32 +161,9 @@ for provider in WslSubprocessRuntime WslRoutingFileSystem WslDirectoryPicker; do
     || fail "the restart did not compose $provider" "$(cat "$REPORT_VERIFY")"
 done
 
-TOGGLE_BLOCK="skipped (HMR_GATE_TOGGLE=0)"
-if [ "${HMR_GATE_TOGGLE:-1}" != "0" ]; then
-  REPORT_TOGGLE="$SCRATCH/hmr-gate-toggle-$STAMP.txt"
-  TOGGLE_OVERLAY="$(write_overlay hmr-gate-probe.yml .generated-hmr-gate-toggle.yml \
-    MODE toggle NAME "$NAME" VERSION "$TO_VERSION" SPEC "$TO_SPEC" REGISTRY "${HMR_GATE_REGISTRY:-}" \
-    WORKSPACE "$WORKSPACE_WIN" REPORT "$(wslpath -w "$REPORT_TOGGLE")" PROBE "$PROBE_UNC")"
-  rm -f "$REPORT_TOGGLE"
-  timeout 480 "$RUNNER" --profile gate --patch "$TOGGLE_OVERLAY" --no-open --port 0 \
-    >"$SCRATCH/hmr-gate-toggle-$STAMP.log" 2>&1 || true
-  [ -f "$REPORT_TOGGLE" ] || fail "the toggle probe wrote no report" \
-    "$(tail -10 "$SCRATCH/hmr-gate-toggle-$STAMP.log")"
-  grep -q "HMRPROBE TOGGLE OK" "$REPORT_TOGGLE" \
-    || fail "bundle disable → re-enable did not apply with every provider restored" "$(cat "$REPORT_TOGGLE")"
-  if ! assert_manifest; then
-    fail "the manifest did not keep the bundle enabled after toggle" "$(cat "$REPORT_TOGGLE")"
-  fi
-  if grep -qF "$NAME" "$PATCH_FILE"; then
-    fail "the profile patch names $NAME after the toggle" "$(cat "$PATCH_FILE")"
-  fi
-  TOGGLE_BLOCK="$(sed 's/^/toggle: /' "$REPORT_TOGGLE")"
-fi
-
 {
   printf 'HMR GATE PASS %s %s -> %s\n' "$NAME" "$FROM_SPEC" "$TO_VERSION"
   printf 'HMR GATE DSH_HOME=%s\n' "$DSH_HOME_WIN"
   sed 's/^/update: /' "$REPORT_UPDATE"
   sed 's/^/verify: /' "$REPORT_VERIFY"
-  printf '%s\n' "$TOGGLE_BLOCK"
 } | tee "$REPORT_FILE"

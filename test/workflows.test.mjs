@@ -411,5 +411,5 @@ test("ci: native-package caches cargo-zigbuild binary with cargo install fallbac
   assert.ok(cacheIdx >= 0 && installIdx > cacheIdx, "binary cache restore runs before install");
   assert.equal(steps[cacheIdx].with.path, "~/.cargo/bin/cargo-zigbuild");
   const run = String(steps[installIdx].run);
-  assert.ok(run.includes("cargo zigbuild --version") && run.includes("cargo install cargo-zigbuild --locked --version 0.24.1"), "skips compile on match, keeps cargo install fallback");
+  assert.ok(run.includes("cargo-zigbuild") && run.includes("--version") && run.includes("cargo install cargo-zigbuild --locked --version 0.24.1 --force"), "skips compile on match, keeps --force cargo install fallback");
 });

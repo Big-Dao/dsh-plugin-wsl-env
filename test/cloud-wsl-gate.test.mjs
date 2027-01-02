@@ -81,8 +81,8 @@ assert.match(workflow, /cloud-desktop\.stderr\.log/);
 assert.match(workflow, /dsh web:/);
 assert.match(workflow, /Invoke-WebRequest -Uri \$webUrl/);
 assert.match(workflow, /wslfs-profile\.patch\.yml/);
-assert.match(workflow, /wsl\.exe --export Ubuntu-24\.04/);
-assert.match(workflow, /wsl\.exe --import \$secondDistro/);
+assert.match(workflow, /@\("--export", "Ubuntu-24\.04", \$tar\)/);
+assert.match(workflow, /@\("--import", \$secondDistro, \$secondRoot, \$tar, "--version", "2"\)/);
 assert.match(workflow, /fnm.*install \$\{\{ env\.NODE_VERSION \}\}/);
 assert.match(workflow, /run-all-when-closed\.sh --include-fs/);
 assert.match(workflow, /run-all-when-closed\.sh --include-fs --wait-only/);
@@ -90,7 +90,7 @@ assert.match(workflow, /plugin\/test\/probe\/\.scratch\/full-probe\.\*\.log/);
 assert.match(workflow, /plugin\/test\/probe\/\.scratch\/full-probe\.\*\.results/);
 assert.match(workflow, /include-hidden-files:\s*true/);
 assert.match(workflow, /pnpm install --frozen-lockfile/);
-assert.match(workflow, /loginctl enable-linger wsluser/);
+assert.match(workflow, /"loginctl", "enable-linger", "wsluser"/);
 assert.match(workflow, /Join-Path \$env:USERPROFILE "\.dsh"/);
 assert.match(workflow, /dsh-hosted-plugin/);
 assert.match(workflow, /distro: 'Ubuntu-24\.04'/);
@@ -216,6 +216,8 @@ test("cloud WSL gate caches provisioned WSL rootfs and uses pnpm and Playwright 
   assert.ok(catchPart.includes("--unregister") && !catchPart.includes("ok=true"), "fallback cleans partial import before full provision");
   const secondRun = String(secondDistro.run);
   assert.ok(secondRun.includes("ubuntu-24.04-base.tar") && secondRun.includes("Test-Path"), "second distro reuses base tar without re-export");
+  assert.ok(importRun.includes("Wait-Job $job -Timeout $timeoutSec") && secondRun.includes("Wait-Job $job -Timeout $timeoutSec"), "rootfs import steps bound wsl.exe calls with Wait-Job timeouts");
+  assert.ok(catchPart.includes("Wait-Job $cleanJob -Timeout 45"), "cleanup in fallback catch is also time-bounded");
 
   const nodeStep = steps.find((/** @type {any} */ s) => typeof s.uses === "string" && s.uses.startsWith("actions/setup-node"));
   assert.equal(nodeStep.with.cache, "pnpm");

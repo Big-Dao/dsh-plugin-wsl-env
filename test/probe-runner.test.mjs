@@ -889,3 +889,230 @@ test("dismissOnboardingModals recovers when a Close button is blocked by a menu 
   assert.equal(clicks, 1);
   assert.deepEqual(out, [], "dialog cleared by Escape rather than button push");
 });
+
+shellTest("parallel probe lanes overlap, keep serial lane concurrent-safe, and run exclusive probes alone", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wsl-suite-par-overlap-"));
+  try {
+    const probesDir = join(dir, "probes");
+    const stateDir = join(dir, "state");
+    mkdirSync(probesDir, { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+    /** @param {string} name @param {string} body */
+    const writeProbe = (name, body) => {
+      const p = join(probesDir, name);
+      writeFileSync(p, "#!/usr/bin/env bash\n" + body + "\n");
+      chmodSync(p, 0o755);
+    };
+    writeProbe("terminal.sh", [
+      "touch \"$STATE_DIR/live.terminal\"",
+      "trap 'rm -f \"$STATE_DIR/live.terminal\"' EXIT",
+      "ok=0",
+      "for _ in $(seq 1 30); do if [ -e \"$STATE_DIR/live.watch\" ] || [ -e \"$STATE_DIR/live.exec\" ]; then ok=1; break; fi; sleep 0.1; done",
+      "[ \"$ok\" = 1 ] || { echo no-pool-overlap >&2; exit 9; }",
+      "sleep 0.3",
+    ].join("\n"));
+    writeProbe("watch.sh", [
+      "touch \"$STATE_DIR/live.watch\"",
+      "trap 'rm -f \"$STATE_DIR/live.watch\"' EXIT",
+      "ok=0",
+      "for _ in $(seq 1 30); do [ -e \"$STATE_DIR/live.terminal\" ] && { ok=1; break; }; sleep 0.1; done",
+      "[ \"$ok\" = 1 ] || { echo no-serial-overlap >&2; exit 8; }",
+      "sleep 0.4",
+    ].join("\n"));
+    writeProbe("exec.sh", "touch \"$STATE_DIR/live.exec\"; trap 'rm -f \"$STATE_DIR/live.exec\"' EXIT; sleep 0.5");
+    writeProbe("agent-restart.sh", [
+      "if ls \"$STATE_DIR\"/live.* >/dev/null 2>&1; then echo exclusive-overlap-detected >&2; exit 12; fi",
+      "echo exclusive-ran-alone",
+    ].join("\n"));
+    const resultsPath = join(dir, "suite.results");
+    const logPath = join(dir, "suite.log");
+    const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
+      encoding: "utf8",
+      timeout: 30000,
+      env: {
+        ...process.env, STATE_DIR: stateDir,
+        WSL_PROBE_SUITE: "watch.sh terminal.sh exec.sh agent-restart.sh",
+        WSL_PROBE_DIR: probesDir, WSL_PROBE_SKIP_WAIT: "1",
+        DSH_WSL_ENV_PROBE_JOBS: "2",
+        WSL_PROBE_RESULTS: resultsPath, WSL_PROBE_LOG: logPath,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr + "\n" + readFileSync(logPath, "utf8"));
+    assert.match(result.stderr, /FULL PASS/);
+    const resLines = readFileSync(resultsPath, "utf8").trim().split("\n").sort();
+    assert.deepEqual(resLines, ["PASS\tagent-restart.sh", "PASS\texec.sh", "PASS\tterminal.sh", "PASS\twatch.sh"]);
+    assert.match(readFileSync(logPath, "utf8"), /exclusive-ran-alone/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+shellTest("parallel probe runner records PASS, FAIL, timeout, and SKIP without mixing log blocks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wsl-suite-par-verdicts-"));
+  try {
+    const probesDir = join(dir, "probes");
+    mkdirSync(probesDir, { recursive: true });
+    /** @param {string} name @param {string} body */
+    const writeProbe = (name, body) => {
+      const p = join(probesDir, name);
+      writeFileSync(p, "#!/usr/bin/env bash\n" + body + "\n");
+      chmodSync(p, 0o755);
+    };
+    writeProbe("watch.sh", "for i in $(seq 1 20); do echo WATCH-$i; done");
+    writeProbe("exec.sh", "for i in $(seq 1 20); do echo EXEC-$i; done; exit 7");
+    writeProbe("agent.sh", "# prereq: echo missing-bwrap >&2; exit 1\nexit 0");
+    writeProbe("sandbox.sh", "echo SANDBOX-START; sleep 5");
+    const resultsPath = join(dir, "suite.results");
+    const logPath = join(dir, "suite.log");
+    const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
+      encoding: "utf8",
+      timeout: 30000,
+      env: {
+        ...process.env,
+        WSL_PROBE_SUITE: "watch.sh exec.sh agent.sh sandbox.sh",
+        WSL_PROBE_DIR: probesDir, WSL_PROBE_SKIP_WAIT: "1",
+        DSH_WSL_ENV_PROBE_JOBS: "3", DSH_WSL_ENV_PROBE_TIMEOUT: "1",
+        WSL_PROBE_RESULTS: resultsPath, WSL_PROBE_LOG: logPath,
+      },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /probe suite: 4 probes — pass 1, fail 2, skipped 1, not run 0/);
+    const resLines = readFileSync(resultsPath, "utf8").trim().split("\n");
+    assert.equal(resLines.length, 4);
+    assert.ok(resLines.includes("PASS\twatch.sh"));
+    assert.ok(resLines.includes("FAIL\texec.sh\t7"));
+    assert.ok(resLines.includes("SKIP\tagent.sh\tmissing-bwrap"));
+    assert.ok(resLines.includes("FAIL\tsandbox.sh\ttimeout"));
+    const log = readFileSync(logPath, "utf8");
+    const blocks = log.split(/═══ .* ═══/).slice(1);
+    const execBlocks = blocks.filter((b) => b.includes("EXEC-1\n"));
+    assert.equal(execBlocks.length, 1);
+    assert.ok(execBlocks[0]?.includes("EXEC-20") && !execBlocks[0]?.includes("WATCH-1") && !execBlocks[0]?.includes("SANDBOX-START"), "failing probe output stays in its own block");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+shellTest("DSH_WSL_ENV_PROBE_JOBS=1 keeps exact input order even for pool-listed names", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wsl-suite-order-"));
+  try {
+    const probesDir = join(dir, "probes");
+    mkdirSync(probesDir, { recursive: true });
+    const orderFile = join(dir, "order.txt");
+    for (const name of ["watch.sh", "terminal.sh", "exec.sh"]) {
+      const p = join(probesDir, name);
+      writeFileSync(p, `#!/usr/bin/env bash\necho ${name} >> "$ORDER_FILE"\n`);
+      chmodSync(p, 0o755);
+    }
+    const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
+      encoding: "utf8",
+      timeout: 30000,
+      env: {
+        ...process.env, ORDER_FILE: orderFile,
+        WSL_PROBE_SUITE: "watch.sh terminal.sh exec.sh",
+        WSL_PROBE_DIR: probesDir, WSL_PROBE_SKIP_WAIT: "1",
+        DSH_WSL_ENV_PROBE_JOBS: "1",
+        WSL_PROBE_RESULTS: join(dir, "r.txt"), WSL_PROBE_LOG: join(dir, "l.log"),
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(orderFile, "utf8").trim().split("\n"), ["watch.sh", "terminal.sh", "exec.sh"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+shellTest("sync-to-windows verifies mirror content and fails loudly when rsync exits non-zero", () => {
+  const realRsync = spawnSync("bash", ["-c", "command -v rsync || true"], { encoding: "utf8" }).stdout.trim();
+  const dir = mkdtempSync(join(tmpdir(), "wsl-sync-test-"));
+  try {
+    const repo = join(dir, "repo");
+    const mirror = join(dir, "mirror");
+    mkdirSync(join(repo, "test", "probe"), { recursive: true });
+    copyFileSync(join(root, "test", "probe", "sync-to-windows.sh"), join(repo, "test", "probe", "sync-to-windows.sh"));
+    writeFileSync(join(repo, "test", "probe", "env.sh"), 'DST="${DSH_WSL_ENV_RUNTIME_COPY}"\n');
+    mkdirSync(join(repo, "lib"), { recursive: true });
+    writeFileSync(join(repo, "lib", "index.js"), "export const v = 1;\n");
+    writeFileSync(join(repo, "package.json"), "{\"name\":\"fake\"}\n");
+    for (const doc of ["docs/DETAIL.md", "docs/DETAIL.zh.md", "docs/preview.svg", "docs/preview.zh.svg"]) {
+      mkdirSync(join(repo, dirname(doc)), { recursive: true });
+      writeFileSync(join(repo, doc), "doc " + doc + "\n");
+    }
+    mkdirSync(join(repo, "docs", "archive"), { recursive: true });
+    writeFileSync(join(repo, "docs", "archive", "notes.md"), "non-runtime\n");
+    for (const dep of ["semver", "yaml", "zod", "diff", "@deepseek-ai/dsh-lsp", "@deepseek-ai/dsh-lsp-stdio", "@deepseek-ai/dsh-tool-lsp"]) {
+      for (const base of [join(repo, "node_modules"), join(mirror, "node_modules")]) {
+        mkdirSync(join(base, dep), { recursive: true });
+        writeFileSync(join(base, dep, "package.json"), `{"name":"${dep}"}\n`);
+      }
+    }
+    mkdirSync(join(mirror, "lib"), { recursive: true });
+    writeFileSync(join(mirror, "lib", "index.js"), "stale\n");
+    const baseEnv = { ...process.env, DSH_WSL_ENV_RUNTIME_COPY: mirror };
+    const syncPath = join(repo, "test", "probe", "sync-to-windows.sh");
+    const okRun = spawnSync("bash", [syncPath], { encoding: "utf8", env: baseEnv });
+    assert.equal(okRun.status, 0, okRun.stderr + okRun.stdout);
+    assert.match(okRun.stdout, /mirror content verified/);
+    assert.equal(readFileSync(join(mirror, "lib", "index.js"), "utf8"), "export const v = 1;\n");
+    assert.equal(readFileSync(join(mirror, "docs", "DETAIL.md"), "utf8"), "doc docs/DETAIL.md\n");
+    // DOCS_RUNTIME files are excluded from rsync and copied/verified separately:
+    // corrupting two of them in the mirror must still be repaired and verified
+    // on the rsync fast path (which skips the full-tree diff).
+    writeFileSync(join(mirror, "docs", "DETAIL.md"), "corrupted-in-mirror\n");
+    rmSync(join(mirror, "docs", "preview.svg"));
+    const repairRun = spawnSync("bash", [syncPath], { encoding: "utf8", env: baseEnv });
+    assert.equal(repairRun.status, 0, repairRun.stderr);
+    assert.equal(readFileSync(join(mirror, "docs", "DETAIL.md"), "utf8"), "doc docs/DETAIL.md\n");
+    assert.equal(readFileSync(join(mirror, "docs", "preview.svg"), "utf8"), "doc docs/preview.svg\n");
+    if (realRsync.length > 0 && process.platform !== "win32") {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      const wrapper = join(binDir, "rsync");
+      writeFileSync(wrapper, `#!/usr/bin/env bash\nif [ "\${FAKE_RSYNC_FAIL:-0}" = "1" ]; then echo simulated-rsync-failure >&2; exit 23; fi\nexec ${realRsync} "$@"\n`);
+      chmodSync(wrapper, 0o755);
+      writeFileSync(join(repo, "lib", "index.js"), "export const v = 2;\n");
+      const failRun = spawnSync("bash", [syncPath], {
+        encoding: "utf8",
+        env: { ...baseEnv, PATH: binDir + ":" + (process.env.PATH ?? ""), FAKE_RSYNC_FAIL: "1" },
+      });
+      assert.equal(failRun.status, 1, "non-zero rsync exit must fail the sync");
+      assert.match(failRun.stderr, /rsync exited 23/);
+      assert.doesNotMatch(failRun.stdout, /mirror content verified/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+shellTest("parallel collector handles an exclusive probe in the middle of SUITE", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wsl-suite-mid-excl-"));
+  try {
+    const probesDir = join(dir, "probes");
+    mkdirSync(probesDir, { recursive: true });
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir);
+    for (const name of ["watch.sh", "agent-restart.sh", "terminal.sh", "electron-doctor.sh", "exec.sh"]) {
+      const p = join(probesDir, name);
+      writeFileSync(p, `#!/usr/bin/env bash\nif ls "$STATE_DIR"/live.* >/dev/null 2>&1 && [ "${name}" = "agent-restart.sh" ]; then exit 12; fi\nif [ "${name}" != "agent-restart.sh" ]; then touch "$STATE_DIR/live.${name}"; trap 'rm -f "$STATE_DIR/live.${name}"' EXIT; fi\nsleep 0.15\necho ok-${name}\n`);
+      chmodSync(p, 0o755);
+    }
+    const resultsPath = join(dir, "suite.results");
+    const result = spawnSync("bash", [join(root, "test", "probe", "run-all-when-closed.sh")], {
+      encoding: "utf8",
+      timeout: 20000,
+      env: {
+        ...process.env, STATE_DIR: stateDir,
+        WSL_PROBE_SUITE: "watch.sh agent-restart.sh terminal.sh electron-doctor.sh exec.sh",
+        WSL_PROBE_DIR: probesDir, WSL_PROBE_SKIP_WAIT: "1",
+        DSH_WSL_ENV_PROBE_JOBS: "2",
+        WSL_PROBE_RESULTS: resultsPath, WSL_PROBE_LOG: join(dir, "suite.log"),
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.signal, null, "collector must not hang on sparse SUITE indices");
+    const resLines = readFileSync(resultsPath, "utf8").trim().split("\n").sort();
+    assert.deepEqual(resLines, ["PASS\tagent-restart.sh", "PASS\telectron-doctor.sh", "PASS\texec.sh", "PASS\tterminal.sh", "PASS\twatch.sh"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

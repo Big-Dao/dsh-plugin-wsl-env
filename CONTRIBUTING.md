@@ -316,11 +316,12 @@ the Desktop process, and runs
 every selected probe reports PASS and there are no SKIP or NOT RUN entries, and
 the complete log/results evidence is present. `test/cloud-wsl-gate.test.mjs`
 checks only workflow/file drift and is not runtime evidence.
-The suite currently has 20 entries: `run.sh`, `terminal.sh`, `mode.sh`,
-`missing-wsl.sh`, `sandbox.sh`, `cache-write.sh`, `sandbox-shell.sh`,
-`interop-shell.sh`, `sandbox-off.sh`, `picker.sh`, `two-distro.sh`,
-`fs-routing.sh`, `agent.sh`, `agent-restart.sh`, `watch.sh`, `substrate.sh`, `skills.sh`,
-`exec.sh`, `native-session.sh`, and `auto-preset.sh`. It verifies real Desktop
+The suite has 21 default entries (plus `run.sh` with `--include-fs`, 22 total):
+`terminal.sh`, `mode.sh`, `missing-wsl.sh`, `sandbox.sh`, `cache-write.sh`,
+`sandbox-shell.sh`, `interop-shell.sh`, `sandbox-off.sh`, `picker.sh`,
+`two-distro.sh`, `fs-routing.sh`, `agent.sh`, `agent-restart.sh`, `watch.sh`,
+`substrate.sh`, `skills.sh`, `exec.sh`, `native-session.sh`, `auto-preset.sh`,
+`environment-wsl.sh`, and `electron-doctor.sh`. It verifies real Desktop
 startup, profile composition, closed-app behavior, Linux and Windows filesystem
 routing, resident/native agent behavior, bwrap boundaries, Terminal, Picker,
 multiple distros, watcher invalidation, session runtime, and automatic preset
@@ -341,9 +342,24 @@ for the worker, and exits with its verdict (0 FULL PASS, 1 failures,
 worker is setsid-detached: closing the terminal never kills a running suite;
 the log and results files still receive the verdict.
 `test/probe/run-all-when-closed.sh --include-fs --wait-only` preserves the
-explicit manual-close workflow. The package command writes the shared log and
+explicit manual-close workflow. By default real suites schedule probes with
+`DSH_WSL_ENV_PROBE_JOBS=3` in two overlapping lanes (`1` restores the legacy
+fully serial order): probes that boot the shared `wslfs` profile, plus
+`mode.sh` (which writes `~/.dsh-fsprobe/mode` inside `run.sh`'s probe root)
+and any unlisted probe run sequentially on one serial lane, while audited
+distro-only probes (no Harness boot, no global `pkill`, unique scratch paths)
+run longest-first on a bounded pool alongside it. `agent-restart.sh`
+(`pkill -f wsl-agent`) runs exclusively after both lanes join. Probe outputs
+are captured per probe and flushed by the main process as the sole writer, so
+log and results formats are unchanged; a `slowest probes (wall time):` top-8
+list is printed at the end. The package command writes the shared log and
 results files under `test/probe/.scratch`; the detailed result contract remains
-`FULL PASS` only for 20/20 PASS, with no SKIP or NOT RUN entries. The
+`FULL PASS` only when every selected probe passes (22/22 with `run.sh`, 21/21
+without), with no SKIP or NOT RUN entries. `sync-to-windows.sh` trusts a clean
+`rsync -rc` exit code instead of re-reading the whole drvfs mirror in a second
+`diff -rq` pass (keeping `DOCS_RUNTIME` and `RUNTIME_DEPS` checks;
+`DSH_SYNC_FULL_DIFF=1` forces a full diff) and now fails immediately on a
+non-zero `rsync` exit instead of ignoring it. The
 interoperability shell matrix uses the `wslfs` profile, systemd and a lingering
 user manager; it fails when Windows interoperability or its temporary marker
 cannot be verified.

@@ -138,19 +138,24 @@ set +e
 # rsync -c transfers only files whose checksum differs (a no-op run is ~1 s on
 # drvfs, against ~6 s for rewriting every file with tar); tar stays as the
 # fallback when rsync is not installed. Both honour the same exclusion list.
+USED_RSYNC=0
+RSYNC_RC=0
 if command -v rsync >/dev/null 2>&1; then
+  USED_RSYNC=1
   rsync -rc --no-perms --no-owner --no-group --no-times "${TAR_EX[@]}" "$SRC/" "$DST/" 2>>"$TAR_ERR"
-  STATUS=("$?")
+  RSYNC_RC=$?
 else
   tar -C "$SRC" "${TAR_EX[@]}" -cf - . 2>>"$TAR_ERR" | tar -C "$DST" -xf - --no-overwrite-dir --touch --no-same-owner --no-same-permissions 2>>"$TAR_ERR"
-  STATUS=("${PIPESTATUS[@]}")
+  TAR_CODES=("${PIPESTATUS[@]}")
 fi
 set -e
 
-# The declared detail files: copy them into the mirror now that the docs/
-# exclusion kept the tar pass light, and verify the bytes below.
+# The declared detail files: copy only when missing or different (drvfs writes
+# are slow), and verify the bytes below.
 for entry in "${DOCS_RUNTIME[@]}"; do
-  install -D -m 644 "$SRC/$entry" "$DST/$entry"
+  if [ ! -f "$DST/$entry" ] || ! cmp -s "$SRC/$entry" "$DST/$entry"; then
+    install -D -m 644 "$SRC/$entry" "$DST/$entry"
+  fi
 done
 
 # Copy runtime dependencies separately: node_modules is excluded from the main
@@ -173,7 +178,16 @@ set -e
 # The mirror is additive: files only in the destination are allowed. A file
 # that the source has but the mirror lacks or differs from is a real failure,
 # even when tar reported only drvfs metadata errors.
-DIFF="$(diff -rq "${DIFF_EX[@]}" "$SRC" "$DST" 2>&1 || true)"
+# rsync -rc already checksummed every source file against the mirror and exits
+# 0 only when all of them match. Running a full byte diff over drvfs on top of
+# that second read cost ~2.8s on every probe invocation for nothing. Trust a
+# clean rsync exit (still verified below for DOCS_RUNTIME and RUNTIME_DEPS),
+# and keep the full diff for tar fallback (drvfs-tolerated metadata codes),
+# failed rsync runs (to print the mismatches), or DSH_SYNC_FULL_DIFF=1.
+DIFF=""
+if [ "$USED_RSYNC" = "0" ] || [ "$RSYNC_RC" -ne 0 ] || [ "${DSH_SYNC_FULL_DIFF:-0}" = "1" ]; then
+  DIFF="$(diff -rq "${DIFF_EX[@]}" "$SRC" "$DST" 2>&1 || true)"
+fi
 for entry in "${DOCS_RUNTIME[@]}"; do
   cmp -s "$SRC/$entry" "$DST/$entry" || DIFF="$DIFF
 Files differ: $entry"
@@ -196,6 +210,9 @@ Runtime dependency differs: $dep"
   fi
 done
 PROBLEMS="$(printf '%s\n' "$DIFF" | grep -v -F "Only in $DST" || true)"
+if [ "$USED_RSYNC" = "1" ] && [ "$RSYNC_RC" -ne 0 ]; then
+  PROBLEMS="${PROBLEMS:+$PROBLEMS$'\n'}rsync exited ${RSYNC_RC}"
+fi
 if [ -n "$PROBLEMS" ]; then
   echo "sync-to-windows: content mismatch after copy" >&2
   printf '%s\n' "$PROBLEMS" >&2

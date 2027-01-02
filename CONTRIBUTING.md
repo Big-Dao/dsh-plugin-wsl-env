@@ -138,7 +138,7 @@ Rules that keep this honest:
   (`scripts/build.mjs --outDir <scratch>`) into a scratch directory and
   byte-compares what it emitted with what is committed. The check never writes
   to `lib/` or `client.js`: a check, not a rebuild; the remedy for drift is
-  `pnpm run build` plus a commit. It is part of the gate chain after `test:syntax`.
+  `pnpm run build` plus a commit. It runs inside the parallel `test:static` gate alongside `test:syntax`.
 - Built `lib/` artifacts and `client.js` stay out of `checkJs`: `tsconfig.json`
   covers `test/**`, ambient `types/*.d.ts`, `scripts/doctor*.mjs`, and
   `client/**` (with `client/types.d.ts`), while `src/` is type-checked by the
@@ -270,9 +270,14 @@ terminal if you would rather not see the prompt.
 | `pnpm run probe:electron-doctor` | the doctor launched the way the panel launches it — the Desktop's Electron (`ELECTRON_RUN_AS_NODE=1`) over an npm-installed layout — against a real distro, requiring the same check set as a plain-Node run of that layout and no `error`; SKIP when no Electron is found (the closed-app suite treats that as a failure) | yes; DeepSeek Harness Desktop installed |
 | `pnpm run probe:peripheral-routes` | real-host read-only probe: the plugin-update version route, policy detect, open-in-app refusal branches and `@` file-reference traversal; without a launch token the route steps SKIP (host auth contract) and exit 0 — the cloud gate passes the same tokened launch URL as web-ui-smoke | yes; with a reachable DSH Web GUI |
 
-Every script above is wired in `package.json`. `pnpm test` runs `lint:style`,
-`lint:links`, `lint:requirements`, `lint:docs`, `test:syntax`, `lint:build`,
-`lint:types` and `test:unit` in that order.
+Every script above is wired in `package.json`. `pnpm test` runs `test:static`
+first (`scripts/run-static-checks.mjs` invokes `lint:style`, `lint:links`,
+`lint:requirements`, `lint:docs`, `test:syntax`, `lint:build` and `lint:types`
+directly under `node` on a bounded concurrency pool — default 4, overridable
+with `DSH_STATIC_CONCURRENCY` — and reports every failure after all tasks
+finish rather than stopping at the first error; steps inside `lint:style`
+still run sequentially), then runs `test:unit`. `test:syntax` also runs its
+per-module `node --check` probes on a bounded worker pool.
 `prepublishOnly` runs `pnpm test` again at publish time, so a broken gate stops a
 release before the upload.
 

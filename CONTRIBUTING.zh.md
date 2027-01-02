@@ -50,7 +50,7 @@
 确保源码与产物保持一致的规则如下：
 
 - 切勿手工修改 `lib/` 下的生成文件或根目录 `client.js`——`src/` 模块文档与 `client.js` 文件头均标明了对应的源文件，一旦二者出现不一致，`lint:build` 就会失败。生成产物保持工具链的规范格式；审查代码时应查看 `src/` 与 `client/`。
-- `lint:build`（`test/build-freshness.mjs`）首先校验文件集合是否闭合（每个 `lib/*.js` 均有对应的 `src/<name>.ts`、每个源文件均有 `.js` 与 `.d.ts` 两个产物、且根目录存在 `client.js`），随后调用同一构建脚本（`scripts/build.mjs --outDir <临时目录>`）重新编译服务端与客户端产物并与仓库中提交的文件逐字节比对。该检查只读不写：若发现产物过期，需执行 `pnpm run build` 并提交更新；它在检查链中位于 `test:syntax` 之后。
+- `lint:build`（`test/build-freshness.mjs`）首先校验文件集合是否闭合（每个 `lib/*.js` 均有对应的 `src/<name>.ts`、每个源文件均有 `.js` 与 `.d.ts` 两个产物、且根目录存在 `client.js`），随后调用同一构建脚本（`scripts/build.mjs --outDir <临时目录>`）重新编译服务端与客户端产物并与仓库中提交的文件逐字节比对。该检查只读不写：若发现产物过期，需执行 `pnpm run build` 并提交更新；它与 `test:syntax` 等其他静态门禁一并由 `scripts/run-static-checks.mjs` 并行执行。
 - 编译后的 `lib/` 与 `client.js` 不直接参与 `checkJs` 校验：`tsconfig.json` 覆盖 `test/**`、`types/*.d.ts`、`scripts/doctor*.mjs`、`scripts/doctor/**/*.mjs` 与 `client/**`（含 `client/types.d.ts`），而 `src/` 由构建脚本在 `noEmitOnError` 模式下直接做类型检查，从而保证编译失败时不会覆盖已提交产物。
 - 每个 JavaScript 导出条目均附带 `types` 条件（由 `lint:style` 强制校验），以确保下游能正确解析类型声明，避免维护第二套手写类型定义。
 - 协议消息联合体及相关类型以单一位置为准：使用方直接引入产物类型（如 `@typedef {import("./agent-protocol.js").AgentMessage} AgentMessage`）而不重复声明；`lib/agent.js` 与脚本驱动的测试均采用此方式读取。
@@ -129,7 +129,7 @@ pnpm run sync:windows
 | `pnpm run probe:electron-doctor` | 以面板拉起 doctor 的方式——Desktop 的 Electron（`ELECTRON_RUN_AS_NODE=1`）与 npm 安装态布局——对真实发行版运行 `doctor --quick`，要求与纯 Node 运行同一布局的检查集合一致、无 `error`；找不到 Electron 时 SKIP（闭应用套件视为失败） | 是；已安装 DeepSeek Harness Desktop |
 | `pnpm run probe:peripheral-routes` | 真机只读探针：plugin-update 版本路由、policy detect、open-in-app 拒绝分支与 `@` 文件引用遍历；无 launch token 时路由步骤 SKIP（宿主 auth 契约）并 exit 0，在 cloud gate 中与 web-ui-smoke 共用带 token 的启动 URL | 是；DSH Web GUI 可达时 |
 
-以上脚本均在 `package.json` 中定义。`pnpm test` 按顺序执行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types` 与 `test:unit`。`prepublishOnly` 钩子会在发布前再次运行 `pnpm test`，确保任何检查失败均可在上传前阻断发布。
+以上脚本均在 `package.json` 中定义。`pnpm test` 先运行 `test:static`（由 `scripts/run-static-checks.mjs` 直接以 `node` 有界并发执行 `lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types`，全部跑完后统一报告所有失败项，不再遇第一个错误即停；`lint:style` 内部两步仍按序执行，`DSH_STATIC_CONCURRENCY` 可调整并发数，默认 4），再运行 `test:unit`。`test:syntax` 内部的逐模块 `node --check` 也改为有界并发池执行。`prepublishOnly` 钩子会在发布前再次运行 `pnpm test`，确保任何检查失败均可在上传前阻断发布。
 
 CI 用独立的 `static` 任务在 `ubuntu-latest` 上运行一次静态链（`lint:style`、`lint:links`、`lint:requirements`、`lint:docs`、`test:syntax`、`lint:build`、`lint:types`），单测矩阵（Node 22 与 Node 24 × `ubuntu-latest` 与 `windows-latest`）只运行 `test:unit` 并用 `scripts/test-shard.mjs` 按实测权重的最长作业优先（LPT）装箱把测试文件均分为两个并行任务（独立 VM 执行、显式文件列表，避免 `--test-shard` 哈希装箱把慢文件堆到同一片）；`static` 与各单测分片并行起跑、不互相阻塞启动。此外 CI 在 Node 24 上跑 `pnpm run test:coverage`，并在单个 Ubuntu runner 上缓存并安装 Chromium 后运行 `pnpm run test:browser`。本地与 `prepublishOnly` 仍执行完整的 `pnpm test`（= `test:static` + `test:unit`）。保留 Windows runner 是因为插件面向 Windows 宿主运行；覆盖率门禁依赖 Node 22.8+，因此仅在单个版本上运行。
 

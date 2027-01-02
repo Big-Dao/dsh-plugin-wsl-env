@@ -19,24 +19,38 @@ import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Measured relative runtimes (seconds, approximate) for known heavy suites. */
+/** Measured standalone wall seconds for suites >= 3s (calibrated on the full local corpus; relative weights). */
+/** @type {Record<string, number>} */
 export const DEFAULT_WEIGHTS = {
-  "doctor.test.mjs": 67,
-  "agent.test.mjs": 32,
-  "doctor-conf.test.mjs": 30,
-  "doctor-fix.test.mjs": 28,
-  "doctor-agent.test.mjs": 18,
+  "agent-171-parity.test.mjs": 20,
+  "agent-fs-script.test.mjs": 18,
+  "agent-parity.test.mjs": 18,
+  "agent-soak.test.mjs": 19,
+  "agent.test.mjs": 33,
+  "assert-red-before.test.mjs": 7,
   "bundle-mount.test.mjs": 15,
-  "doctor-session.test.mjs": 14,
-  "packaging.test.mjs": 13,
-  "assert-red-before.test.mjs": 10,
-  "doctor-batch.test.mjs": 7,
-  "release-scripts.test.mjs": 5,
-  "fs-substrate.test.mjs": 8,
-  "agent-fs-script.test.mjs": 9,
-  "shell-env.test.mjs": 9,
-  "watcher.test.mjs": 8,
-  "fsio-agent.test.mjs": 10,
+  "cli-ci-174.test.mjs": 24,
+  "doctor-agent.test.mjs": 15,
+  "doctor-batch.test.mjs": 6,
+  "doctor-collector.test.mjs": 3,
+  "doctor-conf.test.mjs": 22,
+  "doctor-fix.test.mjs": 22,
+  "doctor-session.test.mjs": 10,
+  "doctor.test.mjs": 51,
+  "environment-wsl.test.mjs": 4,
+  "fs-routing-remote.test.mjs": 5,
+  "fs-substrate.test.mjs": 15,
+  "fsio-agent.test.mjs": 7,
+  "lint-rules.test.mjs": 3,
+  "migrate-cli.test.mjs": 8,
+  "packaging.test.mjs": 10,
+  "preflight.test.mjs": 10,
+  "probe-runner.test.mjs": 7,
+  "release-scripts.test.mjs": 9,
+  "remote-watch.test.mjs": 3,
+  "shell-env.test.mjs": 11,
+  "shipped-scripts.test.mjs": 8,
+  "watcher.test.mjs": 9,
 };
 
 /**

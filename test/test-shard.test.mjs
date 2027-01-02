@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { partitionTestFiles, shardList } from "../scripts/test-shard.mjs";
+import { DEFAULT_WEIGHTS, partitionTestFiles, shardList } from "../scripts/test-shard.mjs";
 
 test("partitionTestFiles partitions every file exactly once and is deterministic", () => {
   const files = ["test/a.test.mjs", "test/b.test.mjs", "test/c.test.mjs", "test/d.test.mjs", "test/e.test.mjs"];
@@ -35,4 +35,14 @@ test("real unit test files partition into complete disjoint balanced shards", as
   const loads = parts.map((p) => p.reduce((s, f) => s + estimateWeight(f), 0));
   const ratio = Math.max(...loads) / Math.min(...loads);
   assert.ok(ratio < 1.15, "balanced loads within 15% (ratio " + ratio.toFixed(3) + ")");
+});
+
+test("DEFAULT_WEIGHTS includes measured heavy parity and CLI suites rather than tiny size fallbacks", () => {
+  /** @type {Array<[string, number]>} */
+  const floors = [["cli-ci-174.test.mjs", 15], ["agent-171-parity.test.mjs", 15], ["agent-soak.test.mjs", 15], ["agent-parity.test.mjs", 12]];
+  for (const [name, floor] of floors) {
+    const w = DEFAULT_WEIGHTS[name];
+    assert.ok(typeof w === "number", name + " has an explicit measured weight");
+    assert.ok(w >= floor, name + " weight " + w + " >= " + floor);
+  }
 });

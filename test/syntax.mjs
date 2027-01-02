@@ -51,8 +51,9 @@
  *
  *   node test/syntax.mjs
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -190,16 +191,52 @@ export function schemasteryUsage(sourceFile) {
   return { staticMembers, chains };
 }
 
-function main() {
+/**
+ * Run `node --check` across target files on a bounded worker pool, reporting
+ * results in input order so logs stay deterministic. Exported for unit tests.
+ * @param {Array<{ label: string, file: string }>} targets - files to parse-check.
+ * @param {number} concurrency - max concurrent `node --check` child processes.
+ * @returns {Promise<Array<{ label: string, ok: boolean, detail: string }>>}
+ */
+export function checkParseTargets(targets, concurrency) {
+  /** @type {Array<{ label: string, ok: boolean, detail: string }>} */
+  const results = new Array(targets.length);
+  let next = 0;
+  const limit = Math.max(1, Math.min(targets.length, Math.floor(concurrency) || 1));
+  /** @returns {Promise<void>} */
+  const worker = async () => {
+    while (next < targets.length) {
+      const index = next;
+      next += 1;
+      const target = targets[index];
+      if (target === undefined) continue;
+      results[index] = await new Promise((resolve) => {
+        execFile(process.execPath, ["--check", target.file], { windowsHide: true }, (error, _stdout, stderr) => {
+          if (error === null) {
+            resolve({ label: target.label, ok: true, detail: "" });
+            return;
+          }
+          const raw = stderr || (/** @type {{ stderr?: unknown }} */ (error)).stderr || (/** @type {Error} */ (error)).message;
+          const detail = String(raw ?? "").trim().split("\n").slice(0, 6).join("\n      ");
+          resolve({ label: target.label, ok: false, detail });
+        });
+      });
+    }
+  };
+  return Promise.all(Array.from({ length: limit }, () => worker())).then(() => results);
+}
+
+async function main() {
+const concurrency = Math.min(8, Math.max(1, availableParallelism()));
+const libTargets = modules.map((name) => ({ label: `lib/${name}`, file: join(LIB, name) }));
+const libResults = await checkParseTargets(libTargets, concurrency);
 let failed = 0;
-for (const name of modules) {
-  try {
-    execFileSync(process.execPath, ["--check", join(LIB, name)], { stdio: "pipe" });
-    console.log(`PASS  lib/${name} parses`);
-  } catch (error) {
+for (const r of libResults) {
+  if (r.ok) {
+    console.log(`PASS  ${r.label} parses`);
+  } else {
     failed += 1;
-    const detail = String((/** @type {{stderr?: unknown}} */ (error)).stderr ?? (/** @type {Error} */ (error)).message).trim().split("\n").slice(0, 6).join("\n      ");
-    console.log(`FAIL  lib/${name}\n      ${detail}`);
+    console.log(`FAIL  ${r.label}\n      ${r.detail}`);
   }
 }
 
@@ -209,12 +246,12 @@ console.log(`\n${modules.length - failed}/${modules.length} modules parse`);
 // hand and served as-is by the loader), so the same parse gate covers it: a
 // syntax error there takes the whole client module down, including the surfaces
 // that used to work.
-try {
-  execFileSync(process.execPath, ["--check", join(HERE, "..", "client.js")], { stdio: "pipe" });
+const [clientResult] = await checkParseTargets([{ label: "client.js", file: join(HERE, "..", "client.js") }], 1);
+if (clientResult && clientResult.ok) {
   console.log("PASS  client.js parses");
-} catch (error) {
+} else {
   failed += 1;
-  const detail = String((/** @type {{stderr?: unknown}} */ (error)).stderr ?? (/** @type {Error} */ (error)).message).trim().split("\n").slice(0, 6).join("\n      ");
+  const detail = clientResult ? clientResult.detail : "no result";
   console.log(`FAIL  client.js\n      ${detail}`);
 }
 
@@ -261,5 +298,5 @@ if (failed > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  await main();
 }

@@ -8,6 +8,7 @@ import {
   CDN_BASE,
   exitCodeFor,
   formatResults,
+  installerCandidates,
   installerUrl,
   resolveInstaller,
   resolvePowerShell,
@@ -168,4 +169,17 @@ test("scripts keep the behavior contract", () => {
   for (const needle of ["workspace-write", "denied", "RESULT: all steps passed", "wsl.localhost"]) {
     assert.ok(probe.includes(needle), needle);
   }
+});
+
+
+test("installerCandidates orders channels by prerelease vs stable and strips v prefix", () => {
+  const pre = installerCandidates("0.4.1-alpha.2");
+  assert.deepEqual(pre.map((c) => c.channel), ["develop", "stable"]);
+  assert.equal(pre[0]?.name, "deepseek-harness-0.4.1-alpha.2-win-x64.exe");
+  assert.equal(pre[0]?.url, "https://download.deepseek.com/dsh-desk/bin/win-x64/develop/deepseek-harness-0.4.1-alpha.2-win-x64.exe");
+  assert.equal(pre[1]?.url, "https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.4.1-alpha.2-win-x64.exe");
+  const rel = installerCandidates("v0.4.0");
+  assert.deepEqual(rel.map((c) => c.channel), ["stable", "develop"]);
+  assert.equal(rel[0]?.url, "https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.4.0-win-x64.exe");
+  assert.ok(pre.every((c) => c.channel !== "nightly"));
 });

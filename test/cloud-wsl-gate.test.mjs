@@ -14,6 +14,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import semver from "semver";
+import { parse } from "yaml";
+import { DEFAULT_INSTALLER_SIGNER, installerCandidates } from "../scripts/official-harness-smoke.mjs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +65,7 @@ assert.match(workflow, /key:\s*dsh-desktop-win-x64-\$\{\{ runner\.os \}\}-\$\{\{
 // (every run from 118dc87 to dd851a1 died at that step before any probe).
 assert.match(workflow, /DESKTOP_BUILD_RECIPE: "2"/, "the cache recipe is bumped deliberately, with the CL macro in the build step");
 assert.match(workflow, /\$env:CL = "\/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"/, "the build step defines the STL guard for cl");
-assert.match(workflow, /if:\s*steps\.desktop-cache\.outputs\.cache-hit != 'true'/);
+assert.match(workflow, /if: steps\.officialDesktop\.outputs\.installed != 'true' && steps\.desktop-cache\.outputs\.cache-hit != 'true'/);
 assert.match(workflow, /resources\\app\.asar/);
 assert.match(workflow, /resources\\runtime\\cli\\bin\\dsh\.cmd/);
 assert.match(workflow, /Test-Path \$dshCommand/);
@@ -159,4 +161,36 @@ test("hmr-gate.sh default pins carry Cordis-4.3.1-compatible takeover and match 
     const r = pkg.engines?.dsh;
     assert.ok(typeof r === "string" && semver.satisfies(hv, r, { includePrerelease: true }), "engines.dsh accepts " + hv);
   }
+});
+
+test("cloud-wsl-gate prefers verified official binary and falls back to source build", () => {
+  const wf = /** @type {any} */ (parse(workflow));
+  const steps = /** @type {any[]} */ (wf.jobs["desktop-plugin"].steps);
+  const dl = steps.find((s) => s.id === "officialDesktop");
+  const restore = steps.find((s) => s.name === "Restore the built Desktop");
+  const toolchain = steps.find((s) => s.name === "Prepare upstream Harness toolchain");
+  const build = steps.find((s) => s.name === "Build unsigned Windows Desktop");
+  const locate = steps.find((s) => s.name === "Locate the Desktop package");
+  const pos = (/** @type {any} */ s) => steps.indexOf(s);
+  assert.ok(dl && restore && toolchain && build && locate, "all steps exist");
+  assert.ok(pos(dl) < pos(restore) && pos(restore) < pos(toolchain) && pos(toolchain) < pos(build) && pos(build) < pos(locate), "step order is download -> cache -> toolchain -> build -> locate");
+
+  assert.equal(String(restore.if), "steps.officialDesktop.outputs.installed != 'true'");
+  for (const s of [toolchain, build]) {
+    const cond = String(s.if);
+    assert.ok(cond.includes("steps.officialDesktop.outputs.installed != 'true'"));
+    assert.ok(cond.includes("steps.desktop-cache.outputs.cache-hit != 'true'"));
+  }
+
+  const run = String(dl.run);
+  for (const needle of ["official-harness-smoke.mjs", "installerCandidates", "DEFAULT_INSTALLER_SIGNER", "Invoke-WebRequest", "-Method Head", "Get-AuthenticodeSignature", "Get-FileHash -Algorithm SHA256", '"/S"', "WaitForExit(600000)", '"--version"', "installed=true", "installed=false", "::warning::", "exit 0"]) {
+    assert.ok(run.includes(needle), "download script contains " + needle);
+  }
+  const catchBlock = run.slice(run.lastIndexOf("} catch {"));
+  assert.ok(catchBlock.includes("installed=false") && catchBlock.includes("exit 0"));
+  const lrun = String(locate.run);
+  assert.ok(lrun.includes("OFFICIAL_INSTALLED") && lrun.includes("OFFICIAL_DIR") && lrun.includes("DSH_DESKTOP_AUTO_UPDATE_ENV=test"));
+  assert.equal(wf.on.workflow_dispatch.inputs.force_source_build.default, false);
+  assert.ok(DEFAULT_INSTALLER_SIGNER.length > 10);
+  assert.deepEqual(installerCandidates("0.4.1-alpha.2").map((c) => c.channel), ["develop", "stable"]);
 });
